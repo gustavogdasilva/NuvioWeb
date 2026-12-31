@@ -14,6 +14,7 @@ import {
   offlineDeviceSupportsOutput,
   offlineVideoCodecName
 } from "./conversionFormat.mjs";
+import { muxMediaWithTracks } from "../../offline/offlineSubtitleMux.mjs";
 
 const DOWNLOADS_DIRECTORY = "nuvio-downloads";
 
@@ -37,7 +38,9 @@ async function probeSourceFile(sourceFile) {
       audioStreams.push({
         index,
         codec: offlineAudioCodecName(codec),
-        channels: Number(channels) || 0
+        channels: Number(channels) || 0,
+        language: String(track.languageCode || ""),
+        title: String(track.name || "")
       });
     }
     const videoCodec = await video.getCodec().catch(() => "");
@@ -66,6 +69,59 @@ async function createOutputFile(fileName) {
     directory: downloads,
     handle,
     writable: await handle.createWritable()
+  };
+}
+
+async function createPositionedOutputWriter(fileName) {
+  if (!fileName) throw new Error("output-file-unavailable");
+  const root = await navigator.storage.getDirectory();
+  const downloads = await root.getDirectoryHandle(DOWNLOADS_DIRECTORY, { create: true });
+  const handle = await downloads.getFileHandle(fileName, { create: true });
+  // Safari/iOS WebKit Web Workers reliably support FileSystemSyncAccessHandle
+  // for random-access writes even on older iOS releases where createWritable
+  // may be unavailable or slower.
+  if (typeof handle.createSyncAccessHandle === "function") {
+    const access = await handle.createSyncAccessHandle();
+    access.truncate(0);
+    let cursor = 0;
+    return {
+      directory: downloads,
+      handle,
+      writeChunk(chunk) {
+        const bytes =
+          chunk.data instanceof Uint8Array ? chunk.data : new Uint8Array(chunk.data || []);
+        const position = Number.isFinite(chunk.position) ? chunk.position : cursor;
+        access.write(bytes, { at: position });
+        cursor = Math.max(cursor, position + bytes.byteLength);
+      },
+      async close() {
+        access.flush();
+        access.close();
+      },
+      async abort() {
+        try {
+          access.close();
+        } catch {}
+      }
+    };
+  }
+  const writable = await handle.createWritable();
+  return {
+    directory: downloads,
+    handle,
+    async writeChunk(chunk) {
+      await writable.write({
+        type: "write",
+        data: chunk.data,
+        position: chunk.position
+      });
+    },
+    async close() {
+      await writable.close();
+    },
+    async abort() {
+      await writable.abort().catch(() => {});
+    }
   };
 }
 
@@ -124,9 +180,12 @@ async function convertSourceFile({
   sourceFile,
   outputFileName,
   method = "transcode",
+  audioIndex = 0,
   capabilities = {}
 } = {}) {
   if (!(sourceFile instanceof Blob)) throw new Error("source-file-unavailable");
+  const normalizedAudioIndex =
+    Number.isInteger(Number(audioIndex)) && Number(audioIndex) >= 0 ? Number(audioIndex) : 0;
   const transcode =
     method === "transcode" ? "video" : method === "audio-transcode" ? "audio" : false;
   const profile = method === "transcode" ? "h264-aac" : "device";
@@ -140,7 +199,7 @@ async function convertSourceFile({
       url: "",
       sourceFile,
       start: 0,
-      audioIndex: 0,
+      audioIndex: normalizedAudioIndex,
       transcode,
       signal: new AbortController().signal,
       metadata: async (info) => {
@@ -181,6 +240,42 @@ async function convertSourceFile({
   }
 }
 
+async function packageSourceFile({
+  sourceFile,
+  outputFileName,
+  audioTrackIndexes = null,
+  subtitles = []
+} = {}) {
+  if (!(sourceFile instanceof Blob)) throw new Error("source-file-unavailable");
+  let writer = null;
+  try {
+    writer = await createPositionedOutputWriter(outputFileName);
+    const result = await muxMediaWithTracks({
+      sourceFile,
+      audioTrackIndexes,
+      subtitles,
+      writeChunk: (chunk) => writer.writeChunk(chunk)
+    });
+    await writer.close();
+    const file = await writer.handle.getFile();
+    if (!(file.size > 0)) throw new Error("packaged-file-empty");
+    return {
+      outputSize: file.size,
+      mimeType: result.mimeType,
+      videoCodec: result.videoCodec,
+      audioTrackCount: result.audioTrackCount,
+      audioTrackIndexes: result.audioTrackIndexes,
+      embeddedSubtitleCount: result.embeddedSubtitleCount
+    };
+  } catch (error) {
+    if (writer) {
+      await writer.abort().catch(() => {});
+    }
+    await removeOutputFile(writer?.directory, outputFileName).catch(() => {});
+    throw error;
+  }
+}
+
 self.onmessage = async (event) => {
   const message = event.data || {};
   const id = message.id;
@@ -208,6 +303,20 @@ self.onmessage = async (event) => {
         id,
         ok: false,
         error: String(error?.message || error || "conversion-failed")
+      });
+    }
+    return;
+  }
+  if (message.type === "package") {
+    try {
+      const result = await packageSourceFile(message);
+      post({ type: "packaged", id, ok: true, ...result });
+    } catch (error) {
+      post({
+        type: "packaged",
+        id,
+        ok: false,
+        error: String(error?.message || error || "packaging-failed")
       });
     }
   }

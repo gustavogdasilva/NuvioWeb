@@ -115,7 +115,14 @@ function serverTranscodeAvailable() {
   return TRANSCODE_MODE === "server" && Boolean(String(TRANSCODE_ENDPOINT || "").trim());
 }
 
-async function serverTranscodeUrl(sourceUrl, method) {
+function resolveSelectedAudioIndex(download = {}) {
+  const candidate =
+    download?.offlineAudioTrackIndex ?? download?.queueRequest?.offlineAudioTrackIndex;
+  const parsed = Number(candidate);
+  return Number.isInteger(parsed) && parsed >= 0 ? parsed : 0;
+}
+
+async function serverTranscodeUrl(sourceUrl, method, audioIndex = 0) {
   if (isPrivateMediaUrl(sourceUrl)) {
     throw new Error("The server cannot read a private media-server source");
   }
@@ -130,8 +137,8 @@ async function serverTranscodeUrl(sourceUrl, method) {
   }
   const plan =
     method === OFFLINE_CONVERSION_METHODS.AUDIO_TRANSCODE
-      ? { video: "copy", audio: "aac", height: 0, channels: 2, audioIndex: 0 }
-      : { video: "h264", audio: "aac", height: 1080, channels: 2, audioIndex: 0 };
+      ? { video: "copy", audio: "aac", height: 0, channels: 2, audioIndex }
+      : { video: "h264", audio: "aac", height: 1080, channels: 2, audioIndex };
   const url = buildTranscodeUrl(sourceUrl, {
     endpoint: TRANSCODE_ENDPOINT,
     token,
@@ -178,9 +185,10 @@ async function downloadConvertedFile(url, outputFileName) {
 
 async function convertWithServer({ download, route, capabilities, outputFileName }) {
   const sourceUrl = await resolveConversionSource(download);
+  const audioIndex = resolveSelectedAudioIndex(download);
   let url;
   if (route.method === OFFLINE_CONVERSION_METHODS.REMUX) {
-    url = buildRemuxUrl(sourceUrl, REMUX_ENDPOINT, { audioIndex: 0 });
+    url = buildRemuxUrl(sourceUrl, REMUX_ENDPOINT, { audioIndex });
     if (!url) throw new Error("The server remux endpoint is unavailable");
   } else {
     if (route.method === OFFLINE_CONVERSION_METHODS.TRANSCODE) {
@@ -190,7 +198,7 @@ async function convertWithServer({ download, route, capabilities, outputFileName
     } else if (capabilities.aac === false) {
       throw new Error("This device cannot play AAC audio");
     }
-    url = await serverTranscodeUrl(sourceUrl, route.method);
+    url = await serverTranscodeUrl(sourceUrl, route.method, audioIndex);
   }
   await downloadConvertedFile(url, outputFileName);
   forgetOfflineConversionSourceRequest(download.downloadId);
@@ -257,6 +265,7 @@ async function convertOfflineDownloadForDevice(download) {
         sourceFile: offline.file,
         outputFileName,
         method: route.method,
+        audioIndex: resolveSelectedAudioIndex(current),
         capabilities
       });
       await completeBrowserOfflineDownloadConversion(downloadId, {

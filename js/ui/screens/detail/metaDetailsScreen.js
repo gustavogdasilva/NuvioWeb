@@ -4772,8 +4772,9 @@ export const MetaDetailsScreen = {
             </button>
             ${
               showMovieDownload
-                ? `<button type="button" class="series-circle-btn focusable${this.offlineMovieDownloaded ? " is-downloaded" : ""}" data-action="downloadMovie" title="${escapeAttribute(downloadLabel)}" aria-label="${escapeAttribute(downloadLabel)}">
-              ${this.offlineMovieDownloaded ? renderWatchedBadgeGlyph("series-btn-svg") : '<svg class="series-btn-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M5 16v4h14v-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>'}
+                ? `<button type="button" class="series-secondary-btn series-download-btn focusable${this.offlineMovieDownloaded ? " is-downloaded" : ""}" data-action="downloadMovie" title="${escapeAttribute(downloadLabel)}" aria-label="${escapeAttribute(downloadLabel)}">
+              <span class="series-btn-icon">${this.offlineMovieDownloaded ? renderWatchedBadgeGlyph("series-btn-svg") : '<svg class="series-btn-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M5 16v4h14v-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>'}</span>
+              <span>${escapeHtml(this.offlineMovieDownloaded ? t("offline.downloaded", {}, "Downloaded") : t("downloads_download", {}, "Download"))}</span>
             </button>`
                 : ""
             }

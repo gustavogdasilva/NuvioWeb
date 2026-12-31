@@ -4241,6 +4241,183 @@ html.is-hero-stream-hold * {
   font-weight: 650;
 }
 
+.desktop-browser .stream-download-options-scroll {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
+  scrollbar-width: thin;
+}
+
+.desktop-browser .stream-download-audio-section {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.desktop-browser .stream-download-audio-modes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.desktop-browser .stream-download-audio-list {
+  display: grid;
+  gap: 6px;
+  max-height: 168px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
+}
+
+.desktop-browser .stream-download-audio-option {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 34px 8px 10px;
+  border: 1px solid rgb(255 255 255 / 0.14);
+  border-radius: 10px;
+  background: rgb(255 255 255 / 0.04);
+  color: #fff;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.desktop-browser .stream-download-audio-option.selected {
+  border-color: rgb(var(--secondary-color-rgb) / 0.72);
+  background: rgb(var(--secondary-color-rgb) / 0.16);
+}
+
+.desktop-browser .stream-download-audio-index {
+  flex: 0 0 auto;
+  min-width: 24px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.1);
+  color: rgb(255 255 255 / 0.78);
+  font-size: 11px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.desktop-browser .stream-download-audio-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.desktop-browser .stream-download-audio-copy strong {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #fff;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.desktop-browser .stream-download-audio-copy small {
+  font-size: 11.5px;
+  color: rgb(255 255 255 / 0.65);
+}
+
+.desktop-browser .stream-download-package-toggle {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 2px;
+  padding: 10px 12px;
+  border: 1px solid rgb(var(--secondary-color-rgb) / 0.35);
+  border-radius: 10px;
+  background: rgb(var(--secondary-color-rgb) / 0.08);
+  cursor: pointer;
+}
+
+.desktop-browser .stream-download-package-toggle input[type="checkbox"] {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  accent-color: var(--secondary-color);
+}
+
+.desktop-browser .stream-download-package-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.desktop-browser .stream-download-package-copy strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: #fff;
+}
+
+.desktop-browser .stream-download-package-copy small {
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: rgb(255 255 255 / 0.68);
+}
+
+.desktop-browser .stream-download-subtitle-language-box.has-selection {
+  border-color: rgb(var(--secondary-color-rgb) / 0.65);
+}
+
+.desktop-browser #player :is(#episodeSidePanel, #playerSourcesPanel) .stream-route-card-action .stream-route-offline-action.stream-route-offline-pill,
+.desktop-browser :is(#stream, :where(#quickSetup .quick-setup-stream-preview), .settings-source-live-preview) .stream-route-card-action .stream-route-offline-action.stream-route-offline-pill {
+  width: auto;
+  min-height: 34px;
+  height: 34px;
+  padding: 0 12px;
+  gap: 6px;
+  border-radius: 999px;
+  background: rgb(var(--secondary-color-rgb) / 0.16);
+  border-color: rgb(var(--secondary-color-rgb) / 0.65);
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.desktop-browser :is(#stream, :where(#quickSetup .quick-setup-stream-preview), .settings-source-live-preview) .stream-route-card-action .stream-route-offline-action.stream-route-offline-pill .material-icons {
+  font-size: 16px;
+}
+
+.desktop-browser .stream-route-offline-packaged-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid rgb(var(--secondary-color-rgb) / 0.4);
+  background: rgb(var(--secondary-color-rgb) / 0.12);
+  color: rgb(255 255 255 / 0.9);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.desktop-browser .series-download-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.desktop-browser .series-download-btn.is-downloaded {
+  border-color: rgb(var(--secondary-color-rgb) / 0.7);
+  background: rgb(var(--secondary-color-rgb) / 0.2);
+}
+
 /* Download Options is a browser sheet: controls and actions stay visible while
    only the selected-language track rail takes the remaining scroll space. */
 .desktop-browser .stream-download-options-dialog {

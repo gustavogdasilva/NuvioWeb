@@ -728,7 +728,28 @@ function buildMetadata(input, downloadId, fileName) {
     offlineSubtitleMode: subtitleSelection.mode,
     offlineSubtitleLanguage: text(input.offlineSubtitleLanguage),
     offlineSubtitleDescriptors: subtitleSelection.descriptors,
-    offlineSubtitleStatus: subtitleSelection.descriptors.length ? "pending" : "none"
+    offlineSubtitleStatus: subtitleSelection.descriptors.length ? "pending" : "none",
+    offlineAudioMode:
+      text(input.offlineAudioMode).toLowerCase() === "specific" ? "specific" : "all",
+    offlineAudioTrackIndex:
+      Number.isInteger(Number(input.offlineAudioTrackIndex)) &&
+      Number(input.offlineAudioTrackIndex) >= 0
+        ? Number(input.offlineAudioTrackIndex)
+        : null,
+    offlineAudioTrackIndexes: Array.isArray(input.offlineAudioTrackIndexes)
+      ? input.offlineAudioTrackIndexes
+          .map(Number)
+          .filter((index) => Number.isInteger(index) && index >= 0)
+      : [],
+    offlineAudioTrackLabel: text(input.offlineAudioTrackLabel),
+    embedSubtitlesInVideo: input.embedSubtitlesInVideo === true,
+    offlinePackagingStatus:
+      input.embedSubtitlesInVideo === true ||
+      text(input.offlineAudioMode).toLowerCase() === "specific"
+        ? "pending"
+        : "none",
+    offlinePackagingError: "",
+    offlineEmbeddedSubtitleCount: 0
   };
 }
 
@@ -860,6 +881,20 @@ function queuedRequestForInput(input = {}) {
     offlineSubtitleMode: subtitleSelection.mode,
     offlineSubtitleLanguage: text(input.offlineSubtitleLanguage),
     offlineSubtitleDescriptors: subtitleSelection.descriptors,
+    offlineAudioMode:
+      text(input.offlineAudioMode).toLowerCase() === "specific" ? "specific" : "all",
+    offlineAudioTrackIndex:
+      Number.isInteger(Number(input.offlineAudioTrackIndex)) &&
+      Number(input.offlineAudioTrackIndex) >= 0
+        ? Number(input.offlineAudioTrackIndex)
+        : null,
+    offlineAudioTrackIndexes: Array.isArray(input.offlineAudioTrackIndexes)
+      ? input.offlineAudioTrackIndexes
+          .map(Number)
+          .filter((index) => Number.isInteger(index) && index >= 0)
+      : [],
+    offlineAudioTrackLabel: text(input.offlineAudioTrackLabel),
+    embedSubtitlesInVideo: input.embedSubtitlesInVideo === true,
     stream: safeQueuedStreamDescriptor(input.stream)
   };
 }
@@ -1370,6 +1405,27 @@ export async function createQueuedBrowserOfflineDownload(input = {}, queueSequen
     offlineSubtitleDescriptors: subtitleSelection.descriptors,
     offlineSubtitleStatus: subtitleSelection.descriptors.length ? "pending" : "none",
     offlineSubtitleError: "",
+    offlineAudioMode:
+      text(input.offlineAudioMode).toLowerCase() === "specific" ? "specific" : "all",
+    offlineAudioTrackIndex:
+      Number.isInteger(Number(input.offlineAudioTrackIndex)) &&
+      Number(input.offlineAudioTrackIndex) >= 0
+        ? Number(input.offlineAudioTrackIndex)
+        : null,
+    offlineAudioTrackIndexes: Array.isArray(input.offlineAudioTrackIndexes)
+      ? input.offlineAudioTrackIndexes
+          .map(Number)
+          .filter((index) => Number.isInteger(index) && index >= 0)
+      : [],
+    offlineAudioTrackLabel: text(input.offlineAudioTrackLabel),
+    embedSubtitlesInVideo: input.embedSubtitlesInVideo === true,
+    offlinePackagingStatus:
+      input.embedSubtitlesInVideo === true ||
+      text(input.offlineAudioMode).toLowerCase() === "specific"
+        ? "pending"
+        : "none",
+    offlinePackagingError: "",
+    offlineEmbeddedSubtitleCount: 0,
     queueSequence: Number(queueSequence),
     queuedAt: now(),
     queueRequest: queuedRequestForInput(input)
@@ -1838,6 +1894,78 @@ export async function completeBrowserOfflineDownloadConversion(
     offlineConversionSourceFileName: previousFileName || "",
     offlineConversionSourceMimeType: current.mimeType || "",
     offlineConversionFinishedAt: now()
+  });
+  if (previousFileName && previousFileName !== outputFileName) {
+    await removeOpfsFile(previousFileName).catch(() => {});
+  }
+  return updated;
+}
+
+// Packaging (zero-copy MKV muxing of selected audio + embedded subtitles) is
+// committed atomically so the original video copy stays intact on any failure.
+export async function completeBrowserOfflineDownloadPackaging(
+  downloadId,
+  {
+    sourceFileName = "",
+    outputFileName = "",
+    mimeType = "video/x-matroska",
+    embeddedSubtitleCount = 0,
+    audioTrackCount = 0,
+    skipped = false,
+    error = ""
+  } = {}
+) {
+  const current = await readDownload(downloadId);
+  const stale = Boolean(
+    !current ||
+    current.status !== "completed" ||
+    (sourceFileName && current.fileName !== sourceFileName)
+  );
+  if (stale) {
+    if (outputFileName) await removeOpfsFile(outputFileName).catch(() => {});
+    return null;
+  }
+  if (error) {
+    if (outputFileName) await removeOpfsFile(outputFileName).catch(() => {});
+    return writeDownload({
+      ...current,
+      offlinePackagingStatus: "failed",
+      offlinePackagingError: String(error).slice(0, 600),
+      offlinePackagingFinishedAt: now()
+    });
+  }
+  if (skipped) {
+    return writeDownload({
+      ...current,
+      offlinePackagingStatus: "skipped",
+      offlinePackagingError: "",
+      offlinePackagingFinishedAt: now()
+    });
+  }
+  const outputSize = await getOpfsFileSize(outputFileName).catch(() => 0);
+  if (!(outputSize > 0)) {
+    if (outputFileName) await removeOpfsFile(outputFileName).catch(() => {});
+    return writeDownload({
+      ...current,
+      offlinePackagingStatus: "failed",
+      offlinePackagingError: "Packaged MKV file is empty",
+      offlinePackagingFinishedAt: now()
+    });
+  }
+  const previousFileName = current.fileName;
+  const updated = await writeDownload({
+    ...current,
+    fileName: outputFileName,
+    opfsPath: `${OPFS_DIRECTORY_NAME}/${outputFileName}`,
+    downloadedBytes: outputSize,
+    totalBytes: outputSize,
+    mimeType: text(mimeType) || "video/x-matroska",
+    mediaTypeVerified: true,
+    offlinePackagingStatus: "completed",
+    offlinePackagingError: "",
+    offlineEmbeddedSubtitleCount: Math.max(0, Number(embeddedSubtitleCount) || 0),
+    offlinePackagedAudioTrackCount: Math.max(0, Number(audioTrackCount) || 0),
+    offlinePackagingFinishedAt: now()
   });
   if (previousFileName && previousFileName !== outputFileName) {
     await removeOpfsFile(previousFileName).catch(() => {});

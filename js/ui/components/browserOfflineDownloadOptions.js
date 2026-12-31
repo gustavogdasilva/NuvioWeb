@@ -6,6 +6,10 @@ import {
   getOfflineSubtitleIdentityParts
 } from "../../core/offline/browserOfflineDownloads.js";
 import { enqueueBrowserOfflineDownload } from "../../core/offline/browserOfflineDownloadQueue.js";
+import {
+  discoverOfflineDownloadAudioTracks,
+  pickPreferredAudioTrackIndex
+} from "../../core/offline/offlineAudioTrackDiscovery.js";
 import { NuvioDialog } from "./nuvioDialog.js";
 import {
   createBrowserOfflineSubtitlePicker,
@@ -37,8 +41,26 @@ function formatBytes(value) {
   return `${amount.toFixed(precision)} ${units[unitIndex]}`;
 }
 
+export function createBrowserOfflineAudioSelection(state = {}) {
+  const tracks = Array.isArray(state.audioTracks) ? state.audioTracks : [];
+  const audioMode = state.audioMode === "specific" ? "specific" : "all";
+  const selectedTrack =
+    audioMode === "specific"
+      ? tracks.find((track) => track.index === state.selectedAudioIndex) || null
+      : null;
+  const effectiveMode = selectedTrack ? "specific" : "all";
+  return {
+    offlineAudioMode: effectiveMode,
+    offlineAudioTrackIndex: selectedTrack ? selectedTrack.index : null,
+    offlineAudioTrackIndexes: selectedTrack ? [selectedTrack.index] : [],
+    offlineAudioTrackLabel: selectedTrack ? selectedTrack.label : "",
+    embedSubtitlesInVideo: state.embedSubtitlesInVideo !== false
+  };
+}
+
 export const BrowserOfflineDownloadOptions = {
   closeOfflineDownloadOptions() {
+    this.offlineDownloadOptionsState?.probeAbortController?.abort?.();
     this.offlineDownloadOptionsDialog?.destroy?.();
     this.offlineDownloadOptionsDialog = null;
     this.offlineDownloadOptionsState = null;
@@ -71,6 +93,96 @@ export const BrowserOfflineDownloadOptions = {
     };
   },
 
+  renderOfflineDownloadAudioSection(state) {
+    const section = document.createElement("div");
+    section.className = "stream-download-audio-section";
+    const heading = document.createElement("div");
+    heading.className = "stream-download-options-label";
+    heading.textContent = "Audio Track";
+    section.appendChild(heading);
+
+    if (state.audioLoading) {
+      const note = document.createElement("div");
+      note.className = "stream-download-options-unavailable";
+      note.textContent = "Checking audio tracks in source…";
+      section.appendChild(note);
+      return section;
+    }
+
+    const tracks = Array.isArray(state.audioTracks) ? state.audioTracks : [];
+    if (!tracks.length) {
+      const note = document.createElement("div");
+      note.className = "stream-download-options-unavailable";
+      note.textContent = "Original source audio track(s) will be kept.";
+      section.appendChild(note);
+      return section;
+    }
+
+    const modes = document.createElement("div");
+    modes.className = "stream-download-audio-modes";
+    const addModeButton = (mode, label) => {
+      const selected = state.audioMode === mode;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = `stream-download-subtitle-option stream-download-subtitle-mode${selected ? " selected" : ""}`;
+      button.setAttribute("aria-pressed", String(selected));
+      button.innerHTML = `<strong>${escapeHtml(label)}</strong><span class="stream-download-subtitle-check">${selected ? "&#10003;" : ""}</span>`;
+      button.addEventListener("click", () => {
+        state.audioMode = mode;
+        if (mode === "specific" && state.selectedAudioIndex == null && tracks.length) {
+          state.selectedAudioIndex = tracks[0].index;
+        }
+        this.showOfflineDownloadOptions(state);
+      });
+      modes.appendChild(button);
+    };
+    addModeButton("all", `All Audio (${tracks.length})`);
+    if (tracks.length > 1) {
+      addModeButton("specific", "Selected Track Only");
+    }
+    section.appendChild(modes);
+
+    const list = document.createElement("div");
+    list.className = "stream-download-audio-list";
+    tracks.forEach((track) => {
+      const selected = state.audioMode === "specific" && state.selectedAudioIndex === track.index;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = `stream-download-audio-option${selected ? " selected" : ""}`;
+      button.setAttribute("aria-pressed", String(selected));
+      button.innerHTML = `<span class="stream-download-audio-index">#${track.index + 1}</span><span class="stream-download-audio-copy"><strong>${escapeHtml(track.label)}</strong>${track.meta ? `<small>${escapeHtml(track.meta)}</small>` : ""}</span><span class="stream-download-subtitle-check">${selected ? "&#10003;" : ""}</span>`;
+      button.addEventListener("click", () => {
+        if (state.audioMode === "specific" && state.selectedAudioIndex === track.index) {
+          state.audioMode = "all";
+        } else {
+          state.audioMode = "specific";
+          state.selectedAudioIndex = track.index;
+        }
+        this.showOfflineDownloadOptions(state);
+      });
+      list.appendChild(button);
+    });
+    section.appendChild(list);
+    return section;
+  },
+
+  renderOfflineDownloadPackageOption(state) {
+    const row = document.createElement("label");
+    row.className = "stream-download-package-toggle";
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.checked = state.embedSubtitlesInVideo !== false;
+    input.addEventListener("change", () => {
+      state.embedSubtitlesInVideo = input.checked;
+    });
+    const copy = document.createElement("span");
+    copy.className = "stream-download-package-copy";
+    copy.innerHTML =
+      "<strong>Embed audio &amp; subtitles in MKV (for VLC / iPhone)</strong><small>Packs chosen audio and subtitles inside one .mkv file so external players load them together.</small>";
+    row.append(input, copy);
+    return row;
+  },
+
   renderOfflineDownloadOptionsContent(state) {
     const content = document.createElement("div");
     content.className = "stream-download-options";
@@ -83,8 +195,23 @@ export const BrowserOfflineDownloadOptions = {
     );
     const header = document.createElement("div");
     header.className = "download-options-header";
-    header.innerHTML = `<div class="stream-download-options-source">${escapeHtml([quality, size].filter(Boolean).join(" · ") || "Selected source")}<span>${escapeHtml(sourceDisplay.addonName || source.addonName || "")}</span></div><div class="stream-download-options-label">Subtitles</div>`;
+    header.innerHTML = `<div class="stream-download-options-source">${escapeHtml([quality, size].filter(Boolean).join(" · ") || "Selected source")}<span>${escapeHtml(sourceDisplay.addonName || source.addonName || "")}</span></div>`;
     content.appendChild(header);
+
+    const scrollBody = document.createElement("div");
+    scrollBody.className = "stream-download-options-scroll";
+    scrollBody.appendChild(this.renderOfflineDownloadAudioSection(state));
+
+    const subtitleHeading = document.createElement("div");
+    subtitleHeading.className = "stream-download-options-label";
+    const selectedSubCount = Array.isArray(state.selectedIndexes)
+      ? state.selectedIndexes.length
+      : 0;
+    subtitleHeading.textContent = selectedSubCount
+      ? `Subtitles (${selectedSubCount} selected)`
+      : "Subtitles";
+    scrollBody.appendChild(subtitleHeading);
+
     const picker = createBrowserOfflineSubtitlePicker({
       snapshot,
       selection: state,
@@ -95,13 +222,16 @@ export const BrowserOfflineDownloadOptions = {
         this.showOfflineDownloadOptions(state);
       }
     });
-    content.appendChild(picker);
+    scrollBody.appendChild(picker);
     if (state.error) {
       const unavailable = document.createElement("div");
       unavailable.className = "stream-download-options-unavailable";
       unavailable.textContent = "Subtitles unavailable — video can still be downloaded.";
-      content.appendChild(unavailable);
+      scrollBody.appendChild(unavailable);
     }
+
+    scrollBody.appendChild(this.renderOfflineDownloadPackageOption(state));
+    content.appendChild(scrollBody);
     return content;
   },
 
@@ -109,7 +239,7 @@ export const BrowserOfflineDownloadOptions = {
     this.offlineDownloadOptionsDialog?.destroy?.();
     this.offlineDownloadOptionsDialog = new NuvioDialog({
       title: "Download Options",
-      widthVw: 34,
+      widthVw: 38,
       panelClassName: "stream-download-options-dialog",
       closeLabel: state.closeLabel,
       actionsClassName: "stream-download-options-actions",
@@ -139,6 +269,9 @@ export const BrowserOfflineDownloadOptions = {
     context = this.getOfflineDownloadContext(stream),
     { onBack = null, onQueued = null, onError = null, closeLabel = "" } = {}
   ) {
+    this.offlineDownloadOptionsState?.probeAbortController?.abort?.();
+    const probeAbortController =
+      typeof AbortController === "function" ? new AbortController() : null;
     const state = {
       stream,
       context,
@@ -146,6 +279,12 @@ export const BrowserOfflineDownloadOptions = {
       onQueued,
       onError,
       closeLabel,
+      probeAbortController,
+      audioTracks: [],
+      audioLoading: true,
+      audioMode: "all",
+      selectedAudioIndex: null,
+      embedSubtitlesInVideo: true,
       subtitles: [],
       subtitleSnapshot: [],
       selectedMode: "none",
@@ -157,31 +296,57 @@ export const BrowserOfflineDownloadOptions = {
     };
     this.offlineDownloadOptionsState = state;
     this.showOfflineDownloadOptions(state);
-    try {
-      state.subtitles = await this.discoverOfflineDownloadSubtitles(state.context);
-      state.subtitleSnapshot = createBrowserOfflineSubtitleSnapshot(state.subtitles, (subtitle) =>
-        this.createOfflineSubtitleDescriptor(subtitle)
-      );
-      state.preferred = getPreferredOfflineDownloadSubtitles(
-        state.subtitleSnapshot.map((entry) => entry.subtitle),
-        PlayerSettingsStore.get()
-      );
-    } catch (_) {
-      state.error = true;
-    } finally {
-      state.loading = false;
-      if (this.offlineDownloadOptionsState === state) this.showOfflineDownloadOptions(state);
-    }
+
+    const loadAudio = discoverOfflineDownloadAudioTracks(stream, context, {
+      signal: probeAbortController?.signal
+    })
+      .then((tracks) => {
+        if (this.offlineDownloadOptionsState !== state) return;
+        state.audioTracks = Array.isArray(tracks) ? tracks : [];
+        if (state.audioTracks.length > 0 && state.selectedAudioIndex == null) {
+          state.selectedAudioIndex = pickPreferredAudioTrackIndex(
+            state.audioTracks,
+            PlayerSettingsStore.get()
+          );
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        state.audioLoading = false;
+        if (this.offlineDownloadOptionsState === state) this.showOfflineDownloadOptions(state);
+      });
+
+    const loadSubtitles = (async () => {
+      try {
+        state.subtitles = await this.discoverOfflineDownloadSubtitles(state.context);
+        state.subtitleSnapshot = createBrowserOfflineSubtitleSnapshot(state.subtitles, (subtitle) =>
+          this.createOfflineSubtitleDescriptor(subtitle)
+        );
+        state.preferred = getPreferredOfflineDownloadSubtitles(
+          state.subtitleSnapshot.map((entry) => entry.subtitle),
+          PlayerSettingsStore.get()
+        );
+      } catch (_) {
+        state.error = true;
+      } finally {
+        state.loading = false;
+        if (this.offlineDownloadOptionsState === state) this.showOfflineDownloadOptions(state);
+      }
+    })();
+
+    await Promise.allSettled([loadAudio, loadSubtitles]);
   },
 
   async confirmOfflineDownloadOptions(state = this.offlineDownloadOptionsState) {
     if (!state?.context || state !== this.offlineDownloadOptionsState || state.submitting) return;
     state.submitting = true;
     const selection = createBrowserOfflineSubtitleSelection(state.subtitleSnapshot, state);
+    const audioSelection = createBrowserOfflineAudioSelection(state);
     try {
       const queued = await enqueueBrowserOfflineDownload({
         ...state.context,
-        ...selection
+        ...selection,
+        ...audioSelection
       });
       if (this.offlineDownloadOptionsState !== state) return;
       this.closeOfflineDownloadOptions();

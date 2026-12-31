@@ -27,6 +27,7 @@ import {
   rememberOfflineConversionSourceRequest,
   scheduleOfflineDownloadConversions
 } from "./offlineDownloadConversion.js";
+import { scheduleOfflineMediaPackaging } from "./offlineMediaPackager.js";
 import {
   orderQueuedBrowserOfflineDownloads,
   reorderQueuedBrowserOfflineDownloads
@@ -202,8 +203,9 @@ async function runActiveDownload(download) {
       if (result.download.convertToSupportedFormat === true) {
         rememberOfflineConversionSourceRequest(result.download.downloadId, request);
       }
-      void scheduleOfflineDownloadConversions();
       await downloadSelectedSubtitleAfterVideo(result.download);
+      void scheduleOfflineMediaPackaging();
+      void scheduleOfflineDownloadConversions();
     }
   } catch (_) {
     // The transfer persists its failed/interrupted state. Continue the queue.
@@ -263,7 +265,9 @@ export async function initializeBrowserOfflineDownloadQueue() {
     );
     void Promise.all(
       pendingSubtitleDownloads.map((download) => downloadSelectedSubtitleAfterVideo(download))
-    );
+    ).finally(() => {
+      void scheduleOfflineMediaPackaging();
+    });
     for (const download of await listOfflineDownloads()) {
       if (
         download.status === "completed" &&
@@ -272,6 +276,7 @@ export async function initializeBrowserOfflineDownloadQueue() {
         void enrichOfflineDownloadMetadata(download);
     }
     void scheduleBrowserOfflineDownloads();
+    void scheduleOfflineMediaPackaging();
     void scheduleOfflineDownloadConversions();
     return capabilities;
   })().finally(() => {

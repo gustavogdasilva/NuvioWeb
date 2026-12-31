@@ -7,11 +7,17 @@ import {
 import { getSafeOfflineSubtitleDescriptors } from "../../core/offline/browserOfflineDownloads.js";
 
 export function getPreferredOfflineDownloadSubtitles(subtitles, settings) {
-  const normalize = (value) => String(value || "").trim().toLowerCase().replaceAll("_", "-");
+  const normalize = (value) =>
+    String(value || "")
+      .trim()
+      .toLowerCase()
+      .replaceAll("_", "-");
   const preferred = [
     settings.subtitleStyle?.preferredLanguage || settings.subtitleLanguage,
     settings.subtitleStyle?.secondaryPreferredLanguage || settings.secondarySubtitleLanguage
-  ].map(normalize).filter((language) => language && language !== "off" && language !== "none");
+  ]
+    .map(normalize)
+    .filter((language) => language && language !== "off" && language !== "none");
   return subtitles.filter((subtitle) => {
     const language = normalize(subtitle.lang || subtitle.language);
     return preferred.some((target) => language === target || language.startsWith(target + "-"));
@@ -45,10 +51,16 @@ export function createBrowserOfflineSubtitleSnapshot(subtitles = [], createDescr
   const seen = new Set();
   return (subtitles || []).reduce((snapshot, subtitle) => {
     if (!isOfflineSubtitleFormatSupported(subtitle)) return snapshot;
-    const descriptor = createDescriptor?.(subtitle) || { fingerprint: createOfflineSubtitleFingerprint(subtitle) };
+    const descriptor = createDescriptor?.(subtitle) || {
+      fingerprint: createOfflineSubtitleFingerprint(subtitle)
+    };
     if (!descriptor?.fingerprint || seen.has(descriptor.fingerprint)) return snapshot;
     seen.add(descriptor.fingerprint);
-    snapshot.push({ subtitle, descriptor, language: normalizeSubtitleForDisplay(subtitle).language || "Unknown" });
+    snapshot.push({
+      subtitle,
+      descriptor,
+      language: normalizeSubtitleForDisplay(subtitle).language || "Unknown"
+    });
     return snapshot;
   }, []);
 }
@@ -68,20 +80,29 @@ export function createBrowserOfflineSubtitlePicker({
     if (!groups.has(entry.language)) groups.set(entry.language, []);
     groups.get(entry.language).push({ ...entry, index });
   });
-  const selectedLanguage = selection.selectedLanguage || groups.keys().next().value || "";
+  const preferredLanguageGroup =
+    snapshot.find((entry) => preferredTracks.has(entry.subtitle))?.language || "";
+  const selectedLanguage =
+    (selection.selectedLanguage && groups.has(selection.selectedLanguage)
+      ? selection.selectedLanguage
+      : "") ||
+    preferredLanguageGroup ||
+    groups.keys().next().value ||
+    "";
   const selectedItems = groups.get(selectedLanguage) || [];
   const controls = document.createElement("div");
   controls.className = "stream-download-subtitle-controls download-options-modes";
-  const select = (mode, indexes, subtitleLanguage = "") => onSelect({
-    selectedLanguage,
-    selectedMode: indexes.length ? mode : "none",
-    selectedIndexes: indexes,
-    subtitleLanguage
-  });
+  const select = (mode, indexes, subtitleLanguage = "") =>
+    onSelect({
+      selectedLanguage,
+      selectedMode: indexes.length ? mode : "none",
+      selectedIndexes: indexes,
+      subtitleLanguage
+    });
   const toggle = (indexes, mode, subtitleLanguage = "") => {
     const next = new Set(selectedIndexes);
     const remove = indexes.every((index) => next.has(index));
-    indexes.forEach((index) => remove ? next.delete(index) : next.add(index));
+    indexes.forEach((index) => (remove ? next.delete(index) : next.add(index)));
     select(remove || selectedIndexes.size ? "specific" : mode, [...next], subtitleLanguage);
   };
   const addOption = (mode, index = null, subtitle = null, label = "", container = controls) => {
@@ -92,14 +113,21 @@ export function createBrowserOfflineSubtitlePicker({
     option.className = `stream-download-subtitle-option${subtitle ? "" : " stream-download-subtitle-mode"}${selected ? " selected" : ""}`;
     option.setAttribute("aria-pressed", String(selected));
     if (!subtitle) {
-      const accessible = { none: "No subtitle", preferred: "Preferred subtitle", all: `All subtitles (${snapshot.length})` }[mode] || label;
+      const accessible =
+        {
+          none: "No subtitle",
+          preferred: "Preferred subtitle",
+          all: `All subtitles (${snapshot.length})`
+        }[mode] || label;
       option.setAttribute("aria-label", accessible);
       option.title = accessible;
     }
     option.innerHTML = subtitle
       ? `<span class="stream-download-subtitle-provider">${escapeHtml(display.provider)}</span><strong>${escapeHtml(display.language)}</strong><span class="stream-download-subtitle-meta" title="${escapeHtml(display.meta)}">${escapeHtml(display.meta)}</span><span class="stream-download-subtitle-check">${selected ? "&#10003;" : ""}</span>`
       : `<strong>${escapeHtml(label)}</strong><span class="stream-download-subtitle-check">${selected ? "&#10003;" : ""}</span>`;
-    option.disabled = Boolean(loading) || (mode === "preferred" && !preferredTracks.size) ||
+    option.disabled =
+      Boolean(loading) ||
+      (mode === "preferred" && !preferredTracks.size) ||
       (mode === "all" && !snapshot.length);
     option.addEventListener("click", () => {
       if (subtitle) {
@@ -123,14 +151,19 @@ export function createBrowserOfflineSubtitlePicker({
   languageBar.className = "download-options-language-bar";
   const languageTitle = document.createElement("div");
   languageTitle.className = "stream-download-subtitle-language-heading";
-  languageTitle.textContent = "Languages";
+  languageTitle.textContent = selectedIndexes.size
+    ? `Languages · ${selectedIndexes.size} subtitle${selectedIndexes.size === 1 ? "" : "s"} selected`
+    : "Languages";
   const boxes = document.createElement("div");
   boxes.className = "stream-download-subtitle-language-boxes";
   groups.forEach((items, language) => {
+    const selectedInLang = items.filter(({ index }) => selectedIndexes.has(index)).length;
     const box = document.createElement("button");
     box.type = "button";
-    box.className = `stream-download-subtitle-language-box${language === selectedLanguage ? " selected" : ""}`;
-    box.textContent = `${language} ${items.length}`;
+    box.className = `stream-download-subtitle-language-box${language === selectedLanguage ? " selected" : ""}${selectedInLang ? " has-selection" : ""}`;
+    box.textContent = selectedInLang
+      ? `${language} ${selectedInLang}/${items.length}`
+      : `${language} ${items.length}`;
     box.addEventListener("click", () => onSelect({ selectedLanguage: language }));
     boxes.appendChild(box);
   });
@@ -153,7 +186,9 @@ export function createBrowserOfflineSubtitlePicker({
 
   const trackList = document.createElement("div");
   trackList.className = "stream-download-subtitle-list download-options-track-list";
-  selectedItems.forEach(({ subtitle, index }) => addOption("specific", index, subtitle, "", trackList));
+  selectedItems.forEach(({ subtitle, index }) =>
+    addOption("specific", index, subtitle, "", trackList)
+  );
   const root = document.createElement("div");
   root.className = "browser-offline-subtitle-picker";
   root.append(controls, languageBar, languageAction, trackList);

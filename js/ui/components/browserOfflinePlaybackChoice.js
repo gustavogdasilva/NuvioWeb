@@ -35,9 +35,25 @@ function createRememberRow(state) {
   return label;
 }
 
+function describeExternalHandoff(download = {}) {
+  const parts = [];
+  if (download?.offlineAudioTrackLabel && download?.offlineAudioMode === "specific") {
+    parts.push(`${download.offlineAudioTrackLabel} audio`);
+  }
+  const embeddedSubs = Number(download?.offlineEmbeddedSubtitleCount || 0);
+  if (embeddedSubs > 0) {
+    parts.push(`${embeddedSubs} embedded subtitle${embeddedSubs === 1 ? "" : "s"}`);
+  }
+  if (parts.length) {
+    return `Send .mkv to VLC or another player (${parts.join(" & ")}).`;
+  }
+  return "Hand the file to VLC or another video player. The player keeps its own copy.";
+}
+
 function openOfflinePlaybackChoice({
   title = "",
   storageMessage = "",
+  download = null,
   canHandOff = true,
   onChoose = () => {},
   onDismiss = () => {}
@@ -82,8 +98,8 @@ function openOfflinePlaybackChoice({
       ...(canHandOff
         ? [
             choice(
-              "Open in another app",
-              "Hand the file to a video player. The player keeps its own copy.",
+              "Open in VLC / another app",
+              describeExternalHandoff(download),
               OFFLINE_PLAYBACK_TARGETS.EXTERNAL
             )
           ]
@@ -227,6 +243,7 @@ export async function startOfflinePlayback({
     openOfflinePlaybackChoice({
       title: details.fileName.replace(/\.[^.]+$/, ""),
       storageMessage: details.storage.message,
+      download: details.download,
       onChoose: ({ target: chosen, remember }) => {
         if (remember) PlayerSettingsStore.set({ offlinePlaybackTarget: chosen });
         if (chosen === OFFLINE_PLAYBACK_TARGETS.EXTERNAL) {

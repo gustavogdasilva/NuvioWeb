@@ -142,9 +142,11 @@ import {
 } from "../../../core/offline/browserOfflinePlayback.js";
 import {
   canOfferOfflineSubtitleHandoff,
+  openOfflinePlaybackInAnotherApp,
   sendOfflineSubtitleFor,
   startOfflinePlayback
 } from "../../components/browserOfflinePlaybackChoice.js";
+import { isOfflineMediaHandoffSupported } from "../../components/browserOfflineMediaHandoff.js";
 import {
   cancelQueuedBrowserOfflineDownload,
   initializeBrowserOfflineDownloadQueue,
@@ -2671,7 +2673,26 @@ export const StreamScreen = {
     if (!downloadId) {
       return "";
     }
-    return `<div class="stream-route-offline-actions">${this.renderOfflineSubtitleButton(downloadId)}${this.renderOfflineIconButton("deleteOfflineCopy", "delete", "Delete Offline", downloadId, "stream-route-downloaded-action")}</div>`;
+    const packagingStatus = String(download.offlinePackagingStatus || "");
+    const embeddedCount = Number(download.offlineEmbeddedSubtitleCount || 0);
+    const badgeParts = [];
+    if (packagingStatus === "processing") {
+      badgeParts.push("Packaging MKV…");
+    } else if (packagingStatus === "completed") {
+      if (download.offlineAudioMode === "specific" && download.offlineAudioTrackLabel) {
+        badgeParts.push(download.offlineAudioTrackLabel);
+      }
+      if (embeddedCount > 0) {
+        badgeParts.push(`${embeddedCount} Sub${embeddedCount === 1 ? "" : "s"} in MKV`);
+      }
+    }
+    const statusChip = badgeParts.length
+      ? `<span class="stream-route-offline-packaged-pill">${escapeHtml(badgeParts.join(" · "))}</span>`
+      : "";
+    const externalButton = isOfflineMediaHandoffSupported()
+      ? `<button type="button" class="stream-route-offline-action stream-route-offline-pill download" data-offline-action="openOfflineExternal" data-stream-id="${escapeHtml(downloadId)}" aria-label="Open in VLC / external player" title="Open in VLC / external player"><span class="material-icons" aria-hidden="true">open_in_new</span><span class="stream-route-offline-action-text">VLC / App</span></button>`
+      : "";
+    return `<div class="stream-route-offline-actions">${statusChip}${externalButton}${this.renderOfflineSubtitleButton(downloadId)}${this.renderOfflineIconButton("deleteOfflineCopy", "delete", "Delete Offline", downloadId, "stream-route-downloaded-action")}</div>`;
   },
 
   renderDownloadedStreamCard(
@@ -2751,7 +2772,12 @@ export const StreamScreen = {
   },
 
   renderOfflineButton(action, icon, label, streamId = "", className = "") {
-    return `<button type="button" class="stream-route-offline-action ${className}" data-offline-action="${action}" data-stream-id="${escapeHtml(streamId)}" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}">${escapeHtml(icon)}</button>`;
+    const showText = action === "download" || action === "resume";
+    const pillClass = showText ? " stream-route-offline-pill" : "";
+    const inner = showText
+      ? `<span class="stream-route-offline-action-icon" aria-hidden="true">${escapeHtml(icon)}</span><span class="stream-route-offline-action-text">${escapeHtml(label)}</span>`
+      : escapeHtml(icon);
+    return `<button type="button" class="stream-route-offline-action ${className}${pillClass}" data-offline-action="${action}" data-stream-id="${escapeHtml(streamId)}" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}">${inner}</button>`;
   },
 
   renderOfflineIconButton(action, icon, label, streamId = "", className = "") {
@@ -3429,6 +3455,11 @@ export const StreamScreen = {
   async handleOfflineDownloadAction(action, streamId) {
     if (action === "sendOfflineSubtitle") {
       return this.sendOfflineSubtitleForDownload(streamId);
+    }
+    if (action === "openOfflineExternal") {
+      const opened = await openOfflinePlaybackInAnotherApp({ downloadId: streamId });
+      if (!opened) this.showStreamToast("Could not hand off this file to an external player.");
+      return opened;
     }
     if (action === "playOfflineCopy") return this.playOfflineDownloadById(streamId);
     if (action === "deleteOfflineCopy") return deleteBrowserOfflineDownload(streamId);
