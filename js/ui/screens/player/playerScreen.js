@@ -85,6 +85,11 @@ import {
   resolvePtBrSubtitlePolicy
 } from "../../../core/player/ptBrSubtitlePolicy.js";
 import {
+  pickBestSubtitleUrlForVlc,
+  resolveDirectStreamUrlForVlc,
+  shouldAutoFallbackToVlcOnMobile
+} from "../../../core/player/mobileVlcFallback.js";
+import {
   normalizeSubtitleAppearance,
   subtitleBackgroundRadiusCss,
   subtitleDropShadowCss,
@@ -2571,6 +2576,8 @@ export const PlayerScreen = {
     this.directAudioSwitching = null;
     this.hasPresentedPlaybackFrame = false;
     this.startupErrorMessage = "";
+    this._mobileVlcFallbackUrls = new Set();
+    this.lastFailedPlaybackUrl = "";
     this.startupErrorMediaCode = 0;
     this.startupErrorDetails = [];
     this.startupPlaybackBaselineSeconds = null;
@@ -5527,6 +5534,121 @@ export const PlayerScreen = {
     return true;
   },
 
+  getMobileVlcFallbackContext({ overrideUrl = "", overrideCandidate = null } = {}) {
+    if (!Environment.isBrowser()) return null;
+    const platform = getBrowserExternalPlayerPlatform();
+    if (platform !== "ios" && platform !== "android") return null;
+    const candidate = overrideCandidate || this.getCurrentStreamCandidate?.() || null;
+    const mediaUrl = resolveDirectStreamUrlForVlc({
+      playbackUrl: overrideUrl || this.lastFailedPlaybackUrl || this.activePlaybackUrl || "",
+      streamCandidate: candidate,
+      params: this.params
+    });
+    if (!mediaUrl) return null;
+    const streamDescriptor = buildStreamPolicyDescriptor(
+      candidate,
+      [this.params?.streamTitle, this.params?.streamSubtitle, this.params?.filename]
+        .filter(Boolean)
+        .join(" ")
+    );
+    const subtitleUrl = pickBestSubtitleUrlForVlc({
+      subtitles: this.subtitles,
+      selectedAddonSubtitleId: this.selectedAddonSubtitleId,
+      addonSubtitleSelectionId,
+      streamDescriptor
+    });
+    const uiState = this.getPlayerUiState?.() || {};
+    return {
+      platform,
+      mediaUrl,
+      subtitleUrl,
+      title: uiState.currentEpisodeTitle || uiState.title || this.params?.playerTitle || ""
+    };
+  },
+
+  canOpenCurrentStreamInVlc() {
+    if (this.offlineDownloadId) return false;
+    return Boolean(this.getMobileVlcFallbackContext());
+  },
+
+  async openCurrentStreamInVlc({
+    automatic = false,
+    overrideUrl = "",
+    overrideCandidate = null
+  } = {}) {
+    const context = this.getMobileVlcFallbackContext({ overrideUrl, overrideCandidate });
+    if (!context) return false;
+    if (automatic) {
+      this._mobileVlcFallbackUrls ||= new Set();
+      if (this._mobileVlcFallbackUrls.has(context.mediaUrl)) return false;
+      this._mobileVlcFallbackUrls.add(context.mediaUrl);
+    }
+    const settings = PlayerSettingsStore.get();
+    const progressMode = settings.externalPlayerProgress === "manual" ? "manual" : "automatic";
+    const returnMethod = settings.externalReturnMethod;
+    const prepared = prepareBrowserExternalPlaybackLaunch({
+      player: "vlc",
+      platform: context.platform,
+      mediaUrl: context.mediaUrl,
+      title: context.title,
+      subtitleUrl: context.subtitleUrl,
+      progressMode,
+      returnMethod,
+      resumePositionSeconds: this.getExternalPlayerResumeSeconds?.() || 0,
+      knownDurationMs: this.getExternalPlayerKnownDurationMs?.() || 0,
+      progressContext: {
+        ...(PlayerController.createProgressContext?.() || {}),
+        offlinePlayback: false
+      }
+    });
+    if (!prepared?.launch?.href) return false;
+    if (prepared.handoff) PlayerController.beginExternalPlaybackHandoff?.(prepared.handoff);
+    return launchBrowserExternalPlayer({ href: prepared.launch.href });
+  },
+
+  async tryMobileVlcFallbackOnError(message = "", failure = {}) {
+    const platform = getBrowserExternalPlayerPlatform();
+    const candidate = failure?.streamCandidate || this.getCurrentStreamCandidate?.() || null;
+    const mediaUrl = resolveDirectStreamUrlForVlc({
+      playbackUrl:
+        failure?.playbackUrl || this.activePlaybackUrl || this.lastFailedPlaybackUrl || "",
+      streamCandidate: candidate,
+      params: this.params
+    });
+    const alreadyAttempted = Boolean(mediaUrl && this._mobileVlcFallbackUrls?.has?.(mediaUrl));
+    if (
+      !shouldAutoFallbackToVlcOnMobile({
+        platform,
+        offlineDownloadId: this.offlineDownloadId,
+        mediaUrl,
+        alreadyAttempted,
+        cloudSessionToken: this.params?.cloudSessionToken
+      })
+    ) {
+      return false;
+    }
+    this.lastFailedPlaybackUrl = mediaUrl;
+    const launched = await this.openCurrentStreamInVlc({
+      automatic: true,
+      overrideUrl: mediaUrl,
+      overrideCandidate: candidate
+    });
+    if (!launched) return false;
+    this._startupSourceAdvancing = false;
+    this.activePlaybackUrl = mediaUrl;
+    this.showStartupError(
+      String(message || "").trim() ||
+        "Formato não suportado no player interno. Redirecionando para o VLC…",
+      {
+        ...failure,
+        playbackUrl: mediaUrl,
+        streamCandidate: candidate,
+        sourceAlternativesExhausted: true
+      }
+    );
+    return true;
+  },
+
   getExternalPlayerResumeSeconds() {
     if (this.params?.startFromBeginning) return 0;
     const activeSeconds = Number(this.getPlaybackCurrentSeconds());
@@ -7303,8 +7425,34 @@ export const PlayerScreen = {
     this.renderSpeedDialog();
     this.renderEpisodePanel();
     this.renderPauseOverlay();
+    if (playbackUrl || this.activePlaybackUrl) {
+      this.lastFailedPlaybackUrl = playbackUrl || this.activePlaybackUrl;
+    }
     this.renderStartupErrorOverlay();
     this.focusStartupErrorButton();
+    if (!this.offlineDownloadId && !this.params?.cloudSessionToken) {
+      const candidate = streamCandidate || this.getCurrentStreamCandidate?.() || null;
+      const directUrl = resolveDirectStreamUrlForVlc({
+        playbackUrl: playbackUrl || this.activePlaybackUrl || this.lastFailedPlaybackUrl || "",
+        streamCandidate: candidate,
+        params: this.params
+      });
+      if (
+        shouldAutoFallbackToVlcOnMobile({
+          platform: getBrowserExternalPlayerPlatform(),
+          offlineDownloadId: this.offlineDownloadId,
+          mediaUrl: directUrl,
+          alreadyAttempted: Boolean(directUrl && this._mobileVlcFallbackUrls?.has?.(directUrl)),
+          cloudSessionToken: this.params?.cloudSessionToken
+        })
+      ) {
+        void this.openCurrentStreamInVlc({
+          automatic: true,
+          overrideUrl: directUrl,
+          overrideCandidate: candidate
+        });
+      }
+    }
   },
 
   startPlaybackStartupDiagnostics() {
@@ -8173,7 +8321,7 @@ export const PlayerScreen = {
         `
             : ""
         }
-        <div class="player-error-recovery-actions"><button type="button" class="player-startup-error-button" data-player-error-action="retry-current">${escapeHtml(t("action_retry", {}, "Try again"))}</button><button type="button" class="player-startup-error-button" data-player-error-action="choose-source">${escapeHtml(this.offlineDownloadId ? t("episodes_panel_title", {}, "Episodes") : t("stream_panel_title", {}, "Streams"))}</button>${this.canOpenOfflineExternally?.() ? `<button type="button" class="player-startup-error-button" data-player-error-action="open-external">${escapeHtml(t("player_more_open_external", {}, "Open in External Player"))}</button>` : ""}</div>
+        <div class="player-error-recovery-actions"><button type="button" class="player-startup-error-button" data-player-error-action="retry-current">${escapeHtml(t("action_retry", {}, "Try again"))}</button><button type="button" class="player-startup-error-button" data-player-error-action="choose-source">${escapeHtml(this.offlineDownloadId ? t("episodes_panel_title", {}, "Episodes") : t("stream_panel_title", {}, "Streams"))}</button>${this.canOpenOfflineExternally?.() ? `<button type="button" class="player-startup-error-button" data-player-error-action="open-external">${escapeHtml(t("player_more_open_external", {}, "Open in External Player"))}</button>` : this.canOpenCurrentStreamInVlc?.() ? `<button type="button" class="player-startup-error-button" data-player-error-action="open-vlc">${escapeHtml(t("player_open_in_vlc", {}, "Abrir no VLC"))}</button>` : ""}</div>
         ${this.canManuallyStartClientRemux() ? `<button class="player-startup-error-button focusable" type="button" tabindex="0" data-player-error-action="play">${escapeHtml(t("detail_btn_play", {}, "Play"))}</button>` : ""}
         <button class="player-startup-error-button focusable focused" type="button" tabindex="-1" data-player-error-action="back">
           ${escapeHtml(t("player_go_back", {}, "Go Back"))}
@@ -14241,6 +14389,15 @@ export const PlayerScreen = {
       : String(message || "This stream could not be played. Choose another stream.");
     if (this.params.cloudSessionToken) {
       this.navigateBackToStreamScreen({ preferOrigin: true, playbackFailureMessage });
+      return;
+    }
+    if (
+      await this.tryMobileVlcFallbackOnError?.(playbackFailureMessage, {
+        ...failure,
+        playbackUrl: failedUrl,
+        streamCandidate: current
+      })
+    ) {
       return;
     }
     await this.returnToStreamPicker(playbackFailureMessage);
@@ -22940,6 +23097,15 @@ ${!Environment.isBrowser() ? `<button type="button" class="player-episode-stream
         if (!sent) {
           this.showAspectToast(
             t("player_offline_file_unavailable", {}, "Downloaded file is unavailable")
+          );
+        }
+        return true;
+      }
+      if (action === "open-vlc") {
+        const launched = await this.openCurrentStreamInVlc({ automatic: false }).catch(() => false);
+        if (!launched) {
+          this.showAspectToast(
+            t("player_vlc_unavailable", {}, "Não foi possível abrir este link no VLC.")
           );
         }
         return true;

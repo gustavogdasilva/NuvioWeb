@@ -567,7 +567,9 @@ export const BrowserPlayerPresentationScreen = {
     const openExternally =
       offline && this.canOpenOfflineExternally?.()
         ? `<button type="button" data-player-error-action="open-external">${playerText(t("player_more_open_external", "Open in External Player"))}</button>`
-        : "";
+        : !offline && this.canOpenCurrentStreamInVlc?.()
+          ? `<button type="button" class="nv-retry" data-player-error-action="open-vlc">${playerText(t("player_open_in_vlc", "Abrir no VLC"))}</button>`
+          : "";
     overlay.innerHTML = `<div class="nv-error-copy">${playerDesignIcon("circle-alert")}<h3>${playerText(title)}</h3><p>${playerText(help)}</p><div class="nv-error-actions"><button type="button" class="nv-retry" data-player-error-action="retry-current">${playerText(t("action_retry", "Try again"))}</button><button type="button" data-player-error-action="choose-source">${playerText(offline ? t("player_saved_episodes", "Saved episodes") : t("player_choose_stream", "Choose stream"))}</button>${openExternally}</div><details class="player-startup-error-diagnostics"><summary>${playerText(t("player_problem_details", "Problem details"))}</summary><div class="player-startup-error-details">${details.map((line) => `<div>${playerText(line)}</div>`).join("")}</div><button type="button" class="nv-icon" data-player-error-action="copy-details">${playerText(t("player_copy_log", "Copy log"))}</button></details></div>`;
     this.uiRefs.startupErrorButton = overlay.querySelector(
       '[data-player-error-action="retry-current"]'
