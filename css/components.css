@@ -3901,6 +3901,106 @@ button:focus-visible {
   display: none;
 }
 
+.search-unified-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 48px 18px;
+}
+
+.search-unified-filter-pill {
+  padding: 9px 18px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-color);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease,
+    transform 140ms ease;
+}
+
+.search-unified-filter-pill.is-active,
+.search-unified-filter-pill.focused,
+.search-unified-filter-pill:hover {
+  background: #ffffff;
+  border-color: #ffffff;
+  color: #0d0d0d;
+}
+
+.search-unified-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+  gap: 20px 16px;
+  padding: 4px 48px 36px;
+}
+
+.search-unified-card {
+  width: 100%;
+  flex: none;
+}
+
+.search-unified-card .search-result-poster-wrap {
+  height: auto;
+  aspect-ratio: 2 / 3;
+}
+
+.search-unified-card.is-landscape .search-result-poster-wrap {
+  aspect-ratio: 16 / 9;
+}
+
+.search-unified-type-chip {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgba(13, 13, 13, 0.78);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+
+.search-unified-rating {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: rgba(13, 13, 13, 0.82);
+  color: #facc15;
+  font-size: 11px;
+  font-weight: 700;
+  pointer-events: none;
+}
+
+@media (max-width: 768px) {
+  .search-unified-filters {
+    padding: 4px 16px 14px;
+    gap: 8px;
+  }
+
+  .search-unified-filter-pill {
+    padding: 7px 14px;
+    font-size: 13px;
+  }
+
+  .search-unified-grid {
+    grid-template-columns: repeat(auto-fill, minmax(116px, 1fr));
+    gap: 14px 10px;
+    padding: 4px 16px 28px;
+  }
+}
+
 .search-result-card {
   flex: 0 0 248px;
   width: 248px;

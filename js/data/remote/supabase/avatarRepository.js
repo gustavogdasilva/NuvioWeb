@@ -1,5 +1,6 @@
 import { AVATAR_PUBLIC_BASE_URL, SUPABASE_URL } from "../../../config.js";
 import { SupabaseApi } from "./supabaseApi.js";
+import { getBuiltinAvatarImageUrl, mergeAvatarCatalogs } from "./builtinAvatars.js";
 
 const AVATAR_BUCKET = "avatars";
 
@@ -40,10 +41,16 @@ export const AvatarRepository = {
       return cachedCatalog;
     }
 
-    const response = await SupabaseApi.rpc("get_avatar_catalog", {}, false);
-    cachedCatalog = (Array.isArray(response) ? response : [])
-      .map((row) => mapAvatar(row))
-      .filter((avatar) => avatar.id && avatar.imageUrl);
+    let remoteAvatars = [];
+    try {
+      const response = await SupabaseApi.rpc("get_avatar_catalog", {}, false);
+      remoteAvatars = (Array.isArray(response) ? response : [])
+        .map((row) => mapAvatar(row))
+        .filter((avatar) => avatar.id && avatar.imageUrl);
+    } catch (_) {
+      remoteAvatars = [];
+    }
+    cachedCatalog = mergeAvatarCatalogs(remoteAvatars);
     return cachedCatalog;
   },
 
@@ -52,7 +59,11 @@ export const AvatarRepository = {
     if (!normalizedId) {
       return null;
     }
-    return catalog.find((avatar) => avatar.id === normalizedId)?.imageUrl || null;
+    return (
+      catalog.find((avatar) => avatar.id === normalizedId)?.imageUrl ||
+      getBuiltinAvatarImageUrl(normalizedId) ||
+      null
+    );
   },
 
   invalidateCache() {

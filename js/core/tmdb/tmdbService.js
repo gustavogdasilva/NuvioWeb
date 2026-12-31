@@ -16,11 +16,11 @@ export function isTmdbSearchAvailable() {
   );
 }
 
-function tmdbPosterUrl(path) {
+function tmdbPosterUrl(path, size = "w185") {
   const raw = String(path || "").trim();
   if (!raw) return "";
   if (/^https?:\/\//i.test(raw)) return raw;
-  return `https://image.tmdb.org/t/p/w185${raw.startsWith("/") ? raw : `/${raw}`}`;
+  return `https://image.tmdb.org/t/p/${size}${raw.startsWith("/") ? raw : `/${raw}`}`;
 }
 
 function normalizeTmdbSearchItem(item) {
@@ -39,7 +39,22 @@ function normalizeTmdbSearchItem(item) {
         : item.title || item.original_title || ""
     ).trim(),
     year: yearMatch ? yearMatch[1] : "",
-    poster: tmdbPosterUrl(item.poster_path)
+    poster: tmdbPosterUrl(item.poster_path, "w185")
+  };
+}
+
+function normalizeTmdbRichSearchItem(item) {
+  const base = normalizeTmdbSearchItem(item);
+  if (!base) return null;
+  return {
+    ...base,
+    poster: tmdbPosterUrl(item.poster_path, "w342"),
+    backdrop: tmdbPosterUrl(item.backdrop_path, "w780"),
+    overview: String(item.overview || "").trim(),
+    popularity: Number(item.popularity || 0) || 0,
+    voteAverage:
+      typeof item.vote_average === "number" ? Number(item.vote_average.toFixed(1)) : null,
+    voteCount: Number(item.vote_count || 0) || 0
   };
 }
 
@@ -88,6 +103,30 @@ export const TmdbService = {
       tmdbSearchCache.delete(tmdbSearchCache.keys().next().value);
     }
     return items.slice(0, limit);
+  },
+
+  async searchTitlesRich(query, { signal, limit = 20 } = {}) {
+    const settings = TmdbSettingsStore.get();
+    const apiKey = getEffectiveTmdbApiKey();
+    const normalizedQuery = String(query || "").trim();
+    if (!settings.enabled || !apiKey || normalizedQuery.length < 2) {
+      return [];
+    }
+    const language = normalizeTmdbLanguageCode(settings.language);
+    const params = new URLSearchParams({
+      api_key: apiKey,
+      query: normalizedQuery,
+      language,
+      include_adult: "false",
+      page: "1"
+    });
+    const response = await fetch(`${TMDB_BASE_URL}/search/multi?${params}`, { signal });
+    if (!response.ok) return [];
+    const data = await response.json();
+    return (Array.isArray(data?.results) ? data.results : [])
+      .map(normalizeTmdbRichSearchItem)
+      .filter((item) => item?.title)
+      .slice(0, limit);
   },
 
   async getOriginalLanguage({ tmdbId, imdbId, itemType, signal }) {

@@ -62,6 +62,8 @@ import {
   buildSearchTargets,
   catalogSupportsExtra
 } from "./searchCatalogTargets.js";
+import { mergeAndRankSearchResults } from "../../../core/search/unifiedSearchRanker.js";
+import { TmdbService } from "../../../core/tmdb/tmdbService.js";
 
 const POSTER_HOLD_DELAY_MS = 650;
 const SEARCH_RESULTS_PER_ROW_DEFAULT = 18;
@@ -430,6 +432,8 @@ export const SearchScreen = {
     this.focusZone = "content";
     this.sidebarFocusIndex = 0;
     this.rows = [];
+    this.tmdbSearchResults = [];
+    this.searchViewFilter = "all";
     this.lastContentFocus = null;
     this.contentScrollTop = 0;
     this.rowScrollLeftByKey = {};
@@ -629,6 +633,16 @@ export const SearchScreen = {
   },
 
   async searchRows(query, { token = this.loadToken, onFirstResults = null } = {}) {
+    this.tmdbSearchResults = [];
+    const tmdbPromise = TmdbService.searchTitlesRich(query, { limit: 24 })
+      .then((items) => {
+        if (token === this.loadToken) {
+          this.tmdbSearchResults = Array.isArray(items) ? items : [];
+        }
+        return items;
+      })
+      .catch(() => []);
+
     const [installed, media] = await Promise.all([
       addonRepository.getInstalledAddons(),
       mediaCatalogAddons({ search: true })
@@ -731,13 +745,116 @@ export const SearchScreen = {
       batchSize > 0 ? batchSize : searchableCatalogs.length,
       searchableCatalogs.length
     );
-    await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+    await Promise.all([tmdbPromise, ...Array.from({ length: workerCount }, () => runWorker())]);
 
     return buildRows();
   },
 
+  renderSearchFilterBar() {
+    const active = String(this.searchViewFilter || "all");
+    const filters = [
+      { id: "all", label: t("common.all", {}, "All") },
+      { id: "movie", label: t("movies", {}, "Movies") },
+      { id: "series", label: t("series", {}, "Series") },
+      { id: "byCatalog", label: t("search_by_catalog", {}, "By Catalog") }
+    ];
+    return `
+      <div class="search-unified-filters" role="tablist" aria-label="${escapeHtml(t("search_filter_results", {}, "Filter results"))}">
+        ${filters
+          .map(
+            (filter) => `
+          <button type="button"
+                  class="search-unified-filter-pill focusable${active === filter.id ? " is-active" : ""}"
+                  role="tab"
+                  aria-selected="${active === filter.id ? "true" : "false"}"
+                  data-action="setSearchViewFilter"
+                  data-filter="${escapeHtml(filter.id)}">
+            ${escapeHtml(filter.label)}
+          </button>
+        `
+          )
+          .join("")}
+      </div>
+    `;
+  },
+
+  renderUnifiedSearchResults() {
+    const rankedItems = mergeAndRankSearchResults({
+      query: this.query,
+      catalogRows: this.rows || [],
+      tmdbResults: this.tmdbSearchResults || [],
+      filter: this.searchViewFilter || "all",
+      limit: 60
+    });
+    const filterBar = this.renderSearchFilterBar();
+    if (!rankedItems.length) {
+      return `
+        ${filterBar}
+        <div class="search-empty-state search-empty-state-results">
+          <span class="search-empty-icon material-icons" aria-hidden="true">search</span>
+          <h2>${escapeHtml(t("search_no_results_title", {}, "No Results"))}</h2>
+          <p>${escapeHtml(t("search_no_results_subtitle", {}, "Try searching with different keywords"))}</p>
+        </div>
+      `;
+    }
+
+    const rowKey = `unified:${this.searchViewFilter || "all"}`;
+    const cardsHtml = rankedItems
+      .map((item) => {
+        const landscape =
+          Platform.isBrowser() &&
+          shouldDrawCardLandscape(this.layoutPrefs?.catalogCardOrientation, item.posterShape);
+        const art = landscape
+          ? item.background || item.backdrop || item.landscapePoster || item.poster || ""
+          : item.poster || "";
+        const typeLabel =
+          item.type === "series" ? t("type_series", {}, "Series") : t("type_movie", {}, "Movie");
+        const ratingValue = Number(item.imdbRating || item.tmdbRating || 0);
+        const ratingBadge =
+          Number.isFinite(ratingValue) && ratingValue > 0
+            ? `<span class="search-unified-rating">★ ${ratingValue.toFixed(1)}</span>`
+            : "";
+        return `
+          <article class="search-result-card search-unified-card focusable${landscape ? " is-landscape" : ""}"
+                   data-action="openDetail"
+                   data-item-id="${escapeHtml(item.id || "")}"
+                   data-item-type="${escapeHtml(item.type || "movie")}"
+                   data-item-title="${escapeHtml(item.name || "Untitled")}"
+                   data-poster-src="${escapeHtml(item.poster || "")}"
+                   data-backdrop-src="${escapeHtml(item.background || item.backdrop || item.landscapePoster || "")}"
+                   data-addon-base-url="${escapeHtml(item.addonBaseUrl || "")}"
+                   data-addon-id="${escapeHtml(item.addonId || "")}"
+                   data-addon-name="${escapeHtml(item.addonName || "")}"
+                   data-catalog-type="${escapeHtml(item.catalogType || item.type || "movie")}"
+                   data-row-key="${escapeHtml(rowKey)}">
+            <div class="search-result-poster-wrap">
+              ${art ? `<img class="search-result-poster" src="${escapeHtml(art)}" alt="${escapeHtml(item.name || "content")}" loading="lazy" decoding="async"${landscape && item.poster && art !== item.poster ? ` data-fallback-src="${escapeHtml(item.poster)}" onerror="this.onerror=null;this.src=this.dataset.fallbackSrc;"` : ""} />` : `<div class="search-result-poster placeholder"></div>`}
+              <span class="search-unified-type-chip">${escapeHtml(typeLabel)}</span>
+              ${ratingBadge}
+              ${isTitleItemWatched(item, this.watchedTitleIds) ? renderTitleWatchedBadge() : ""}
+            </div>
+            <div class="search-result-name">${escapeHtml(item.name || "Untitled")}</div>
+            <div class="search-result-date">${formatReleaseYear(item)}</div>
+          </article>
+        `;
+      })
+      .join("");
+
+    return `
+      ${filterBar}
+      <section class="search-results-row search-unified-section" data-row-key="${escapeHtml(rowKey)}">
+        <div class="search-unified-grid">${cardsHtml}</div>
+      </section>
+    `;
+  },
+
   renderRows() {
-    if (!Array.isArray(this.rows) || !this.rows.length) {
+    const hasSearchResults =
+      (Array.isArray(this.rows) && this.rows.length > 0) ||
+      (this.mode === "search" &&
+        Array.isArray(this.tmdbSearchResults) &&
+        this.tmdbSearchResults.length > 0);
+    if (!hasSearchResults) {
       if (this.mode === "search") {
         return `
           <div class="search-empty-state search-empty-state-results">
@@ -764,16 +881,23 @@ export const SearchScreen = {
       `;
     }
 
-    return this.rows
-      .map((row, rowIndex) => {
-        const rowKey = row.stateKey || buildRowStateKey(row, rowIndex);
-        const seeAllLabel = t("action_see_all", {}, "See All");
-        const rowIsLandscape = (row.items || []).some((item) =>
-          Platform.isBrowser()
-            ? shouldDrawCardLandscape(this.layoutPrefs?.catalogCardOrientation, item.posterShape)
-            : false
-        );
-        return `
+    if (this.mode === "search" && this.searchViewFilter !== "byCatalog") {
+      return this.renderUnifiedSearchResults();
+    }
+
+    const filterHeader = this.mode === "search" ? this.renderSearchFilterBar() : "";
+    return (
+      filterHeader +
+      this.rows
+        .map((row, rowIndex) => {
+          const rowKey = row.stateKey || buildRowStateKey(row, rowIndex);
+          const seeAllLabel = t("action_see_all", {}, "See All");
+          const rowIsLandscape = (row.items || []).some((item) =>
+            Platform.isBrowser()
+              ? shouldDrawCardLandscape(this.layoutPrefs?.catalogCardOrientation, item.posterShape)
+              : false
+          );
+          return `
       <section class="search-results-row" data-row-key="${escapeHtml(rowKey)}">
         <h3 class="search-results-title">${row.title}</h3>
         ${row.subtitle ? `<div class="search-results-subtitle">${row.subtitle}</div>` : ""}
@@ -835,8 +959,9 @@ export const SearchScreen = {
         </div>
       </section>
     `;
-      })
-      .join("");
+        })
+        .join("")
+    );
   },
 
   render() {
@@ -1060,7 +1185,8 @@ export const SearchScreen = {
       toggleLibrary: toggleDesktopMediaLibraryMembership,
       openLibraryDestinationMenu: openDesktopMediaLibraryDestinationMenu,
       subscribeLibrarySource: subscribeDesktopMediaLibrarySource,
-      cardSelector: ".search-results-track .search-result-card.focusable[data-action='openDetail']",
+      cardSelector:
+        ".search-results-track .search-result-card.focusable[data-action='openDetail'], .search-unified-grid .search-result-card.focusable[data-action='openDetail']",
       subtitleSelector: ".search-result-date"
     });
     this.desktopMediaHoverPreview.bind(this.container);
@@ -1695,6 +1821,13 @@ export const SearchScreen = {
 
     if (action === "openDetail") this.openDetailFromNode(node);
     if (action === "openCatalogSeeAll") this.openCatalogSeeAllFromNode(node);
+    if (action === "setSearchViewFilter") {
+      const nextFilter = String(node.dataset.filter || "all").trim() || "all";
+      if (nextFilter !== this.searchViewFilter) {
+        this.searchViewFilter = nextFilter;
+        this.render();
+      }
+    }
   },
 
   openDetailFromNode(node) {
