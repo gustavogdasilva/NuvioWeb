@@ -14,6 +14,7 @@ import { SyncCodeScreen } from "../screens/account/syncCodeScreen.js";
 import { ProfileSelectionScreen } from "../../core/profile/profileSelectionScreen.js";
 import { MetaDetailsScreen } from "../screens/detail/metaDetailsScreen.js";
 import { LibraryScreen } from "../screens/library/libraryScreen.js";
+import { DownloadsScreen } from "../screens/downloads/downloadsScreen.js";
 import { CalendarScreen } from "../screens/calendar/calendarScreen.js";
 import { SearchScreen } from "../screens/search/searchScreen.js";
 import { DiscoverScreen } from "../screens/search/discoverScreen.js";
@@ -80,6 +81,8 @@ function getBrowserPullRefreshHandler(routeName, screen) {
       return () => screen.reloadItems?.({ preserveExistingItems: true });
     case "library":
       return () => screen.controller?.refreshNow?.();
+    case "downloads":
+      return () => screen.refreshDownloads?.();
     case "calendar":
       return () => screen.reloadCalendar?.();
     case "detail":
@@ -224,6 +227,7 @@ export const Router = {
     profileSelection: ProfileSelectionScreen,
     detail: MetaDetailsScreen,
     library: LibraryScreen,
+    downloads: DownloadsScreen,
     calendar: CalendarScreen,
     search: SearchScreen,
     discover: DiscoverScreen,
@@ -482,7 +486,7 @@ export const Router = {
           : currentScreen?.params?.handoffReturnRoute;
       const shouldLetPlayerReturnToStream =
         this.current === "player" &&
-        ["stream", "detail", "home", "library"].includes(playerReturnRoute) &&
+        ["stream", "detail", "home", "library", "downloads"].includes(playerReturnRoute) &&
         state?.route === playerReturnRoute &&
         !currentScreen?.hasBackDismissableOverlay?.();
       // The Home sidebar does not own history traversal to another page.

@@ -4,6 +4,7 @@ const PAGE_ROUTE_TO_NAV_ROUTE = new Map([
   ["home", "home"],
   ["search", "search"],
   ["library", "library"],
+  ["downloads", "downloads"],
   ["settings", "settings"],
   ["settingsSection", "settings"]
 ]);

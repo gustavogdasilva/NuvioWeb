@@ -804,7 +804,9 @@ export const StreamScreen = {
       (String(this.params?.resumeStreamIdentity || "").trim() ||
         String(this.params?.preferredStreamId || "").trim())
     );
-    this.autoPlayAttempted = returningFromPlayer || this.params?.autoSelectionFinished === true;
+    const isDownloadMode = Boolean(this.params?.downloadMode);
+    this.autoPlayAttempted =
+      returningFromPlayer || this.params?.autoSelectionFinished === true || isDownloadMode;
     this.cancelAutoPlayCountdown();
     this.cancelAutoPlaySelectionWait();
     const autoPlayWaitSeconds = Math.max(
@@ -816,6 +818,7 @@ export const StreamScreen = {
     this.autoPlaySelectionDeadlineAt = streamSelectionDeadline(autoPlayWaitSeconds);
     if (
       !this.autoPlayAttempted &&
+      !isDownloadMode &&
       !params.manualSelection &&
       isAutoPlayEffectivelyEnabled(playerSettings) &&
       Number.isFinite(this.autoPlaySelectionDeadlineAt)
@@ -2986,10 +2989,14 @@ export const StreamScreen = {
             }
             ${
               Platform.isBrowser()
-                ? `<div class="stream-route-panel-shell">
+                ? `<div class="stream-route-panel-shell${this.params?.downloadMode ? " is-download-mode" : ""}">
                      <header class="stream-route-panel-header">
                        <div class="stream-route-panel-heading">
-                         <span class="stream-route-panel-title">${escapeHtml(t("stream_panel_title", {}, "Streams"))}</span>
+                         <span class="stream-route-panel-title">${escapeHtml(
+                           this.params?.downloadMode
+                             ? t("stream_download_panel_title", {}, "Baixar · Escolha uma fonte")
+                             : t("stream_panel_title", {}, "Streams")
+                         )}</span>
                          ${this.renderStreamPanelSummary()}
                        </div>
                        <div class="stream-route-filter-row">
@@ -2997,6 +3004,14 @@ export const StreamScreen = {
                          ${this.renderStreamRefreshAction()}
                        </div>
                      </header>
+                     ${
+                       this.params?.downloadMode
+                         ? `<div class="stream-download-mode-banner" role="status">
+                              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M5 16v4h14v-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                              <span>${escapeHtml(t("stream_download_mode_hint", {}, "Toque em qualquer fonte abaixo para escolher áudio, legenda e baixar."))}</span>
+                            </div>`
+                         : ""
+                     }
                      <div class="stream-route-panel">
                        <div class="stream-route-list">${listBody}</div>
                      </div>
@@ -4024,7 +4039,11 @@ export const StreamScreen = {
       return true;
     }
     if (action === "playStream") {
-      this.playStream(actionTarget.dataset.streamId);
+      if (this.params?.downloadMode) {
+        this.startOfflineDownload(actionTarget.dataset.streamId);
+      } else {
+        this.playStream(actionTarget.dataset.streamId);
+      }
       return true;
     }
     if (action === "playOfflineCopy") {
@@ -4199,7 +4218,11 @@ export const StreamScreen = {
       return;
     }
     if (action === "playStream") {
-      this.playStream(current.dataset.streamId);
+      if (this.params?.downloadMode) {
+        this.startOfflineDownload(current.dataset.streamId);
+      } else {
+        this.playStream(current.dataset.streamId);
+      }
       return;
     }
     if (action === "playOfflineCopy") {

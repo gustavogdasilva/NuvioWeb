@@ -4727,14 +4727,15 @@ export const MetaDetailsScreen = {
           </button>
         `
         : "";
-    const showMovieDownload =
+    const showHeroDownload =
       Platform.isBrowser() &&
-      resolvePlayableDetailType(this.params?.itemType || meta?.type, meta) === "movie" &&
-      !isSeriesDetailMeta(meta, this.episodes) &&
+      ["movie", "series"].includes(playableType) &&
       isBrowserOfflineDownloadSupported();
-    const downloadLabel = this.offlineMovieDownloaded
-      ? t("detail_manage_download", {}, "Downloaded · Manage download")
-      : t("downloads_download", {}, "Download");
+    const isSeriesHero = isSeriesDetailMeta(meta, this.episodes);
+    const hasOfflineHeroCopy = !isSeriesHero && Boolean(this.offlineMovieDownloaded);
+    const downloadLabel = hasOfflineHeroCopy
+      ? t("detail_manage_download", {}, "Baixado · Baixar outra fonte")
+      : t("downloads_download", {}, "Baixar");
     // Compact portrait and phone landscape put metadata below the artwork.
     // Tablet landscape shares desktop composition; TV keeps its trailer body.
     const heroMetaBelowArtwork = detailUsesCompactLayout();
@@ -4766,18 +4767,18 @@ export const MetaDetailsScreen = {
               <span class="series-btn-icon">${renderPlayGlyph()}</span>
               <span>${escapeHtml(playLabel)}</span>
             </button>
+            ${
+              showHeroDownload
+                ? `<button type="button" class="series-secondary-btn series-download-btn focusable${hasOfflineHeroCopy ? " is-downloaded" : ""}" data-action="downloadDefault" title="${escapeAttribute(downloadLabel)}" aria-label="${escapeAttribute(downloadLabel)}">
+              <span class="series-btn-icon">${hasOfflineHeroCopy ? renderWatchedBadgeGlyph("series-btn-svg") : '<svg class="series-btn-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M5 16v4h14v-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>'}</span>
+              <span>${escapeHtml(hasOfflineHeroCopy ? t("offline.downloaded", {}, "Baixado") : t("downloads_download", {}, "Baixar"))}</span>
+            </button>`
+                : ""
+            }
             ${!Platform.isBrowser() && this.getActiveResumeProgress() ? `<button class="series-secondary-btn focusable" data-action="playFromBeginning" title="${escapeAttribute(playFromBeginningLabel)}">${escapeHtml(playFromBeginningLabel)}</button>` : ""}
             <button class="series-circle-btn focusable${this.isSavedInLibrary ? " is-library-selected" : ""}" data-action="toggleLibrary" aria-label="${escapeAttribute(libraryLabel)}" title="${escapeAttribute(libraryLabel)}">
               ${renderLibraryGlyph(this.isSavedInLibrary)}
             </button>
-            ${
-              showMovieDownload
-                ? `<button type="button" class="series-secondary-btn series-download-btn focusable${this.offlineMovieDownloaded ? " is-downloaded" : ""}" data-action="downloadMovie" title="${escapeAttribute(downloadLabel)}" aria-label="${escapeAttribute(downloadLabel)}">
-              <span class="series-btn-icon">${this.offlineMovieDownloaded ? renderWatchedBadgeGlyph("series-btn-svg") : '<svg class="series-btn-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M5 16v4h14v-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>'}</span>
-              <span>${escapeHtml(this.offlineMovieDownloaded ? t("offline.downloaded", {}, "Downloaded") : t("downloads_download", {}, "Download"))}</span>
-            </button>`
-                : ""
-            }
             ${showWatchedButton ? `<button class="series-circle-btn focusable${this.isMarkedWatched ? " is-selected" : ""}" data-action="toggleWatched" aria-label="${escapeAttribute(watchedLabel)}" title="${escapeAttribute(watchedLabel)}">${renderWatchedGlyph(this.isMarkedWatched)}</button>` : ""}
             ${trailerButton}
             ${
@@ -8681,6 +8682,27 @@ export const MetaDetailsScreen = {
     await this.openMovieStreamChooser({ startOver, manualSelection });
   },
 
+  async openDownloadStreamPickerFromHero() {
+    if (isSeriesDetailMeta(this.meta, this.episodes)) {
+      const targetEpisode =
+        this.nextEpisodeToWatch ||
+        this.episodes?.find((entry) => entry.season === this.selectedSeason) ||
+        this.episodes?.[0] ||
+        null;
+      if (targetEpisode?.id) {
+        this.navigateToStreamScreenForEpisode(targetEpisode, {
+          downloadMode: true,
+          manualSelection: true
+        });
+      }
+      return;
+    }
+    this.navigateToStreamScreenForMovie({
+      downloadMode: true,
+      manualSelection: true
+    });
+  },
+
   async refreshCurrentLibraryMembership() {
     if (!Platform.isBrowser() || !this.meta) {
       return false;
@@ -10172,6 +10194,7 @@ export const MetaDetailsScreen = {
           "playDefault",
           "playFromBeginning",
           "toggleLibrary",
+          "downloadDefault",
           "downloadMovie",
           "requestOnSeerr",
           "toggleWatched",
@@ -10192,6 +10215,8 @@ export const MetaDetailsScreen = {
         void this.playDefaultFromHero({ startOver: true });
       } else if (action === "toggleLibrary") {
         void this.toggleLibraryFromHero();
+      } else if (action === "downloadDefault") {
+        void this.openDownloadStreamPickerFromHero();
       } else if (action === "downloadMovie") {
         void this.openMovieDownloadDialog();
       } else if (action === "requestOnSeerr") {
@@ -14040,6 +14065,11 @@ export const MetaDetailsScreen = {
 
     if (action === "requestOnSeerr") {
       await this.requestMediaOnSeerr(current);
+      return;
+    }
+
+    if (action === "downloadDefault") {
+      await this.openDownloadStreamPickerFromHero();
       return;
     }
 

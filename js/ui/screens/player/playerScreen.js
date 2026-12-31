@@ -81,6 +81,10 @@ import {
   selectSubtitleManualSyncCues
 } from "../../../core/player/subtitleManualSync.js";
 import {
+  buildStreamPolicyDescriptor,
+  resolvePtBrSubtitlePolicy
+} from "../../../core/player/ptBrSubtitlePolicy.js";
+import {
   normalizeSubtitleAppearance,
   subtitleBackgroundRadiusCss,
   subtitleDropShadowCss,
@@ -17388,6 +17392,37 @@ export const PlayerScreen = {
     return this.matchesStartupSubtitleTarget(entry, normalizedTarget);
   },
 
+  getPtBrSubtitlePolicyDecision() {
+    const currentStream = this.getCurrentStreamCandidate?.() || null;
+    const fallbackDescriptor = [
+      this.params?.streamTitle,
+      this.params?.streamSubtitle,
+      this.params?.filename,
+      this.params?.playerTitle
+    ]
+      .filter(Boolean)
+      .join(" ");
+    const streamDescriptor = buildStreamPolicyDescriptor(currentStream, fallbackDescriptor);
+    const audioOptions = this.collectAudioOptionItems?.() || [];
+    const selectedAudioOption = audioOptions.find((entry) => entry.selected) || null;
+    return resolvePtBrSubtitlePolicy({
+      streamDescriptor,
+      selectedAudioTrack: selectedAudioOption,
+      audioTracks: audioOptions
+    });
+  },
+
+  applyPtBrSubtitlePolicyAfterAudioSwitch() {
+    const policy = this.getPtBrSubtitlePolicyDecision();
+    if (policy.action === "default") {
+      return false;
+    }
+    this.subtitleExplicitlyOff = false;
+    this.startupSubtitlePreferenceApplied = false;
+    this.startupSubtitleAutomaticAddonId = null;
+    return this.applyStartupSubtitlePreference();
+  },
+
   applyStartupSubtitlePreference() {
     if (
       this.subtitleExplicitlyOff ||
@@ -17397,8 +17432,19 @@ export const PlayerScreen = {
       return false;
     }
 
-    const configuredPreferenceMode = this.getStartupSubtitlePreferenceMode();
-    const preferredSubtitleTargets = this.getStartupAutoSelectSubtitleLanguageTargets();
+    const ptBrPolicy = this.getPtBrSubtitlePolicyDecision();
+    const configuredPreferenceMode =
+      ptBrPolicy.action === "force_off"
+        ? "off"
+        : ptBrPolicy.action === "force_ptbr"
+          ? "language"
+          : this.getStartupSubtitlePreferenceMode();
+    const preferredSubtitleTargets =
+      ptBrPolicy.action === "force_off"
+        ? []
+        : ptBrPolicy.action === "force_ptbr"
+          ? ptBrPolicy.targets
+          : this.getStartupAutoSelectSubtitleLanguageTargets();
     if (
       configuredPreferenceMode !== "off" &&
       !this.startupAudioPreferenceApplied &&
@@ -17425,6 +17471,7 @@ export const PlayerScreen = {
     const isStillLoading = this.isSubtitlePreferenceDiscoveryPending();
 
     if (
+      ptBrPolicy.action === "default" &&
       this.shouldUseStartupForcedSubtitles() &&
       !this.collectAudioOptionItems().some((entry) => entry.selected && entry.languageKey) &&
       this.isAudioPreferenceDiscoveryPending()
@@ -19463,6 +19510,9 @@ export const PlayerScreen = {
     if (rememberSelection) {
       this.startupAudioFallbackApplied = false;
       this.startupAudioPreferenceApplied = true;
+      setTimeout(() => {
+        this.applyPtBrSubtitlePolicyAfterAudioSwitch?.();
+      }, 50);
     }
     if (selectedEntry.supported === false) {
       this.invalidateTrackDialogCaches();
