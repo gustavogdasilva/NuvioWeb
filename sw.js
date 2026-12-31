@@ -1,4 +1,4 @@
-const CACHE_NAME = "nuvio-app-shell-0.3.0-3b7a7c2d37c7";
+const CACHE_NAME = "nuvio-app-shell-0.3.0-17e6e5e69fad";
 const OFFLINE_RUNTIME_CACHE_PREFIX = "nuvio-offline-runtime-";
 const LOCALE_ASSETS = ["./res/values/strings.xml","./res/values-ar/strings.xml","./res/values-bs/strings.xml","./res/values-cs/strings.xml","./res/values-de/strings.xml","./res/values-el/strings.xml","./res/values-es/strings.xml","./res/values-es-419/strings.xml","./res/values-fr/strings.xml","./res/values-he/strings.xml","./res/values-hi/strings.xml","./res/values-hu/strings.xml","./res/values-id/strings.xml","./res/values-it/strings.xml","./res/values-ja/strings.xml","./res/values-lt/strings.xml","./res/values-nl/strings.xml","./res/values-no/strings.xml","./res/values-pl/strings.xml","./res/values-pt-br/strings.xml","./res/values-pt-pt/strings.xml","./res/values-ro/strings.xml","./res/values-ru/strings.xml","./res/values-sk/strings.xml","./res/values-sl/strings.xml","./res/values-sv/strings.xml","./res/values-ta/strings.xml","./res/values-tr/strings.xml","./res/values-vi/strings.xml","./res/values-zh-cn/strings.xml"];
 const APP_SHELL = [
