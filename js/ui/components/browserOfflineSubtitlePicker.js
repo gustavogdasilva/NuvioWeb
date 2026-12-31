@@ -122,8 +122,13 @@ export function createBrowserOfflineSubtitlePicker({
       option.setAttribute("aria-label", accessible);
       option.title = accessible;
     }
+    const metaText =
+      display?.meta ||
+      (subtitle && !/^https?:\/\//i.test(String(subtitle.id || "").trim())
+        ? String(subtitle.id || "").trim()
+        : "");
     option.innerHTML = subtitle
-      ? `<span class="stream-download-subtitle-provider">${escapeHtml(display.provider)}</span><strong>${escapeHtml(display.language)}</strong><span class="stream-download-subtitle-meta" title="${escapeHtml(display.meta)}">${escapeHtml(display.meta)}</span><span class="stream-download-subtitle-check">${selected ? "&#10003;" : ""}</span>`
+      ? `<span class="stream-download-subtitle-provider">${escapeHtml(display.provider)}</span><strong>${escapeHtml(display.language)}</strong><span class="stream-download-subtitle-meta" title="${escapeHtml(metaText)}">${escapeHtml(metaText)}</span><span class="stream-download-subtitle-check">${selected ? "&#10003;" : ""}</span>`
       : `<strong>${escapeHtml(label)}</strong><span class="stream-download-subtitle-check">${selected ? "&#10003;" : ""}</span>`;
     option.disabled =
       Boolean(loading) ||

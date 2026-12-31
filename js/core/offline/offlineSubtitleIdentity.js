@@ -5,7 +5,9 @@ function text(value) {
 }
 
 function safeIdentityPart(value) {
-  return text(value).replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
+  return text(value)
+    .replace(/[^a-zA-Z0-9._-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
 }
 
 function stableHash(value) {
@@ -34,7 +36,9 @@ function safeSubtitleProviderId(value) {
 }
 
 function normalizedSubtitleFilename(track = {}) {
-  return text(track.fileName || track.filename).toLowerCase().replace(/\s+/g, " ");
+  return text(track.fileName || track.filename)
+    .toLowerCase()
+    .replace(/\s+/g, " ");
 }
 
 export function getOfflineSubtitleIdentityParts(track = {}) {
@@ -55,8 +59,35 @@ function subtitleExtension(track = {}) {
   return match?.[1]?.toLowerCase() || "";
 }
 
+function explicitPathExtension(value = "") {
+  const trimmed = text(value);
+  if (!trimmed) return "";
+  const lastSegment = trimmed.split("/").pop() || "";
+  const match = lastSegment.match(/\.([a-z0-9]{2,5})$/i);
+  return match?.[1]?.toLowerCase() || "";
+}
+
+function isHttpSubtitleUrl(value = "") {
+  try {
+    const parsed = new URL(text(value));
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch (_) {
+    return false;
+  }
+}
+
 export function isOfflineSubtitleFormatSupported(track = {}) {
-  return /^(vtt|srt|ass|ssa)$/.test(subtitleExtension(track));
+  const supported = subtitleExtension(track);
+  if (/^(vtt|srt|ass|ssa)$/.test(supported)) return true;
+  if (!isHttpSubtitleUrl(track?.url)) return false;
+  const pathExt = explicitPathExtension(safeUrlIdentity(track?.url || ""));
+  const fileExt = explicitPathExtension(track?.fileName || track?.filename || "");
+  if (pathExt && !/^(vtt|srt|ass|ssa)$/.test(pathExt)) return false;
+  if (fileExt && !/^(vtt|srt|ass|ssa)$/.test(fileExt)) return false;
+  // Dynamic addon endpoints (e.g. SubDL, OpenSubtitles proxies, Gemini AI
+  // translation addons) often omit a .srt/.vtt suffix in the URL path. Their
+  // response bytes are still verified by detectOfflineSubtitleFormat on fetch.
+  return true;
 }
 
 export function offlineSubtitleExtension(track = {}) {
@@ -68,10 +99,12 @@ export function offlineSubtitleExtension(track = {}) {
 // tracks. Keep this check shared by download persistence and local playback so
 // an unreadable response can never be recorded as completed.
 export function detectOfflineSubtitleFormat(content = "") {
-  const value = String(content || "").replace(/^\uFEFF/, "").trim();
+  const value = String(content || "")
+    .replace(/^\uFEFF/, "")
+    .trim();
   if (/^WEBVTT(?:\s|$)/i.test(value)) return "vtt";
   if (/\b\d{1,2}:\d{2}:\d{2}[,.]\d{3}\s*-->/m.test(value)) return "srt";
-  if (/^\s*\[Script Info\]/mi.test(value) && /^\s*Dialogue\s*:/mi.test(value)) {
+  if (/^\s*\[Script Info\]/im.test(value) && /^\s*Dialogue\s*:/im.test(value)) {
     return "ass";
   }
   return "";
@@ -111,7 +144,9 @@ export function createOfflineSubtitleFingerprint(track = {}) {
 
 export function createOfflineSubtitleId(input = {}) {
   const mediaIdentity = text(input.mediaIdentity || createOfflineMediaId(input));
-  const fingerprint = text(input.fingerprint || createOfflineSubtitleFingerprint(input.track || input));
+  const fingerprint = text(
+    input.fingerprint || createOfflineSubtitleFingerprint(input.track || input)
+  );
   return mediaIdentity && fingerprint
     ? `subtitle-${safeIdentityPart(mediaIdentity)}-${stableHash(fingerprint)}`
     : "";

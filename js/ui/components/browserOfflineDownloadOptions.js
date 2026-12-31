@@ -66,15 +66,33 @@ export const BrowserOfflineDownloadOptions = {
     this.offlineDownloadOptionsState = null;
   },
 
-  async discoverOfflineDownloadSubtitles(context = {}) {
+  async discoverOfflineDownloadSubtitles(context = {}, stream = null) {
     const type = context.itemType === "tv" ? "series" : context.itemType;
     const id = context.imdbId || context.itemId || context.mediaId;
     if (!type || !id) return [];
+    const activeStream = stream || context.stream || {};
+    const filename = String(
+      context.filename ||
+        activeStream.behaviorHints?.filename ||
+        activeStream.raw?.behaviorHints?.filename ||
+        activeStream.filename ||
+        ""
+    ).trim();
+    const videoSize =
+      Number(
+        activeStream.behaviorHints?.videoSize ||
+          activeStream.raw?.behaviorHints?.videoSize ||
+          activeStream.videoSize ||
+          context.videoSize ||
+          0
+      ) || undefined;
     return subtitleRepository.getSubtitles(type, id, context.videoId || null, {
       season: context.season,
       episode: context.episode,
       title: context.title,
-      year: context.year
+      year: context.year,
+      ...(filename ? { filename } : {}),
+      ...(videoSize ? { videoSize } : {})
     });
   },
 
@@ -318,7 +336,7 @@ export const BrowserOfflineDownloadOptions = {
 
     const loadSubtitles = (async () => {
       try {
-        state.subtitles = await this.discoverOfflineDownloadSubtitles(state.context);
+        state.subtitles = await this.discoverOfflineDownloadSubtitles(state.context, state.stream);
         state.subtitleSnapshot = createBrowserOfflineSubtitleSnapshot(state.subtitles, (subtitle) =>
           this.createOfflineSubtitleDescriptor(subtitle)
         );

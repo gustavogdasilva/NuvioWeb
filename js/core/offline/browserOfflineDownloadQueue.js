@@ -123,6 +123,13 @@ async function downloadSelectedSubtitleAfterVideo(download) {
       String(request.itemType || request.contentType || "movie").toLowerCase() === "tv"
         ? "series"
         : String(request.itemType || request.contentType || "movie").toLowerCase();
+    const filename = String(
+      request.filename || download.filename || request.stream?.behaviorHints?.filename || ""
+    ).trim();
+    const videoSize =
+      Number(
+        request.stream?.behaviorHints?.videoSize || download.videoSize || download.totalBytes || 0
+      ) || undefined;
     const subtitles = await subtitleRepository.getSubtitles(
       type,
       request.imdbId || request.itemId || request.mediaId,
@@ -131,7 +138,9 @@ async function downloadSelectedSubtitleAfterVideo(download) {
         season: request.season,
         episode: request.episode,
         title: request.title,
-        year: request.year || download.year
+        year: request.year || download.year,
+        ...(filename ? { filename } : {}),
+        ...(videoSize ? { videoSize } : {})
       }
     );
     const outcomes = await allSettledInBatches(

@@ -309,7 +309,20 @@ test("offline subtitle identity is stable, media-scoped, and excludes signed URL
   );
   assert.equal(isOfflineSubtitleFormatSupported(track), true);
   assert.equal(
+    isOfflineSubtitleFormatSupported({
+      id: "gemini-1",
+      url: "https://submaker.example/translate/tt123456/por/1",
+      lang: "por",
+      addonName: "SubMaker"
+    }),
+    true
+  );
+  assert.equal(
     isOfflineSubtitleFormatSupported({ url: "https://example.test/subtitle.txt" }),
+    false
+  );
+  assert.equal(
+    isOfflineSubtitleFormatSupported({ url: "https://example.test/subtitle.zip" }),
     false
   );
 });
