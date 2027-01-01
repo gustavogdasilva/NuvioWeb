@@ -1,4 +1,6 @@
 import { AuthManager } from "../../core/auth/authManager.js";
+import { LibrarySyncService } from "../../core/profile/librarySyncService.js";
+import { ProfileManager } from "../../core/profile/profileManager.js";
 import { StartupSyncService } from "../../core/profile/startupSyncService.js";
 import { bindListReorderDrag, deferWhileReordering } from "./listReorderDrag.js";
 import { addonRepository } from "../../data/repository/addonRepository.js";
@@ -86,6 +88,7 @@ export function createDesktopAddonManager({ requestRender, isActive } = {}) {
     formOpen: false,
     isLoading: false,
     isAdding: false,
+    isSyncingFromCloud: false,
     addonUrl: "",
     addError: "",
     addons: [],
@@ -126,10 +129,69 @@ export function createDesktopAddonManager({ requestRender, isActive } = {}) {
     return synced;
   };
 
+  const syncFromCloud = async () => {
+    if (state.isSyncingFromCloud) return;
+    if (!AuthManager.isAuthenticated) {
+      setStatus(
+        "Você está sem login ativo neste dispositivo. Entre em Configurações → Conta para puxar seus addons.",
+        "warning"
+      );
+      await rerender();
+      return;
+    }
+    const librarySync = typeof LibrarySyncService !== "undefined" ? LibrarySyncService : null;
+    const profileMgr = typeof ProfileManager !== "undefined" ? ProfileManager : null;
+    state.isSyncingFromCloud = true;
+    setStatus("Sincronizando addons da sua conta…");
+    await rerender();
+    try {
+      await AuthManager.refreshSessionIfNeeded?.({ force: true }).catch(() => false);
+      const pullResult = librarySync
+        ? await librarySync.pull()
+        : await StartupSyncService.requestSyncNow?.({ pushAfterPull: false });
+      await addonRepository.reloadConfiguredAddons({ force: true, includeDisabled: true });
+      state.addons = addonRepository.getConfiguredAddons({ includeDisabled: true });
+      const pullStatus = librarySync?.getLastPullStatus?.() || {};
+      if (pullStatus.state === "error") {
+        setStatus(
+          `Erro ao sincronizar addons da conta: ${pullStatus.error || "falha de conexão"}`,
+          "error"
+        );
+      } else if (state.addons.length) {
+        setStatus(`${state.addons.length} addon(s) sincronizado(s) da conta.`, "success");
+      } else {
+        setStatus(
+          `Sincronização concluída (${pullResult?.result || "vazio"}): nenhum addon retornado para o perfil ${profileMgr?.getActiveProfileId?.() || "1"}.`,
+          "warning"
+        );
+      }
+    } catch (error) {
+      console.warn("Desktop addon cloud pull failed", error);
+      setStatus(
+        `Falha ao puxar addons da conta: ${String(error?.message || error || "erro desconhecido")}`,
+        "error"
+      );
+    } finally {
+      state.isSyncingFromCloud = false;
+      await rerender();
+    }
+  };
+
   const loadAddons = async () => {
     state.isLoading = true;
     await rerender();
     try {
+      const librarySync = typeof LibrarySyncService !== "undefined" ? LibrarySyncService : null;
+      const currentConfigured = addonRepository.getConfiguredAddons({ includeDisabled: true });
+      const lastPull = librarySync?.getLastPullStatus?.() || {};
+      if (
+        librarySync &&
+        AuthManager.isAuthenticated &&
+        !librarySync.hasPendingLocalMutation?.() &&
+        (!currentConfigured.length || lastPull.state !== "ok")
+      ) {
+        await librarySync.pull().catch(() => null);
+      }
       await addonRepository.reloadConfiguredAddons({ force: true, includeDisabled: true });
       state.addons = addonRepository.getConfiguredAddons({ includeDisabled: true });
     } catch (error) {
@@ -390,6 +452,15 @@ export function createDesktopAddonManager({ requestRender, isActive } = {}) {
           ? state.addons.map(renderCard).join("")
           : '<p class="desktop-addon-empty">No addons are installed for this profile yet.</p>';
       const statusClass = state.statusTone ? ` is-${state.statusTone}` : "";
+      const profileMgr = typeof ProfileManager !== "undefined" ? ProfileManager : null;
+      const librarySync = typeof LibrarySyncService !== "undefined" ? LibrarySyncService : null;
+      const activeProfileId = String(profileMgr?.getActiveProfileId?.() || "1");
+      const lastPull = librarySync?.getLastPullStatus?.() || {};
+      const syncMeta = AuthManager.isAuthenticated
+        ? lastPull.state === "error"
+          ? `Conta conectada · Perfil ${activeProfileId} · Erro no sync: ${lastPull.error || "falha de rede"}`
+          : `Conta conectada · Perfil ${activeProfileId} · Último sync: ${lastPull.state || "idle"} (${Number(lastPull.count || 0)})`
+        : `Sem login ativo · Perfil ${activeProfileId} (entre em Configurações → Conta para puxar seus addons)`;
       return `
         <div class="desktop-addon-manager desktop-addon-manager-inline">
           <section class="desktop-addon-section" aria-labelledby="desktop-addon-installed-title">
@@ -397,8 +468,12 @@ export function createDesktopAddonManager({ requestRender, isActive } = {}) {
               <div>
                 <h2 id="desktop-addon-installed-title">Installed Addons</h2>
                 <p>Manage the addons available to this profile.</p>
+                <p style="margin-top:4px;font-size:12px;opacity:0.78;">${escapeHtml(syncMeta)}</p>
               </div>
-              <span class="desktop-addon-count">${state.addons.length} installed</span>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
+                <button class="desktop-addon-action" type="button" data-addon-sync-pull ${state.isSyncingFromCloud ? "disabled" : ""}>${state.isSyncingFromCloud ? "Sincronizando…" : "Sincronizar da conta"}</button>
+                <span class="desktop-addon-count">${state.addons.length} installed</span>
+              </div>
             </div>
             ${state.statusMessage ? `<p class="desktop-addon-inline-status${statusClass}" role="status">${escapeHtml(state.statusMessage)}</p>` : ""}
             <details class="settings-manager-add" data-addon-add-disclosure ${state.formOpen || state.addError || state.isAdding ? "open" : ""}>
@@ -421,6 +496,9 @@ export function createDesktopAddonManager({ requestRender, isActive } = {}) {
 
     bind(container) {
       bindAddonStoreSubscription();
+      container.querySelector("[data-addon-sync-pull]")?.addEventListener("click", () => {
+        void syncFromCloud();
+      });
       container
         .querySelector("[data-addon-add-disclosure]")
         ?.addEventListener("toggle", (event) => {
