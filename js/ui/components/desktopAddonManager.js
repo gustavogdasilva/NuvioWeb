@@ -1,6 +1,8 @@
 import { AuthManager } from "../../core/auth/authManager.js";
+import { parseStremioAddonBackup } from "../../core/addons/stremioBackupImport.js";
 import { LibrarySyncService } from "../../core/profile/librarySyncService.js";
 import { ProfileManager } from "../../core/profile/profileManager.js";
+import { ProfileSyncService } from "../../core/profile/profileSyncService.js";
 import { StartupSyncService } from "../../core/profile/startupSyncService.js";
 import { SessionStore } from "../../core/storage/sessionStore.js";
 import { SupabaseApi } from "../../data/remote/supabase/supabaseApi.js";
@@ -144,6 +146,7 @@ export function createDesktopAddonManager({ requestRender, isActive } = {}) {
     isLoading: false,
     isAdding: false,
     isSyncingFromCloud: false,
+    isImportingBackup: false,
     addonUrl: "",
     addError: "",
     addons: [],
@@ -240,6 +243,88 @@ export function createDesktopAddonManager({ requestRender, isActive } = {}) {
       }
     }
     return [];
+  };
+
+  const importStremioBackup = async (file) => {
+    if (!file || state.isImportingBackup) return;
+    const parser = typeof parseStremioAddonBackup === "function" ? parseStremioAddonBackup : null;
+    if (!parser) return;
+    state.isImportingBackup = true;
+    setStatus("Importando addons do backup Stremio…");
+    await rerender();
+    try {
+      const rawText = await file.text();
+      const imported = parser(rawText, (url) => addonRepository.canonicalizeUrl(url));
+      const existingUrls = addonRepository.getInstalledAddonUrls();
+      const existingNames = addonRepository.getAddonDisplayNameOverrides();
+      const importedSet = new Set(imported.map((entry) => entry.url));
+      const mergedEntries = [
+        ...imported,
+        ...existingUrls
+          .filter((url) => !importedSet.has(url))
+          .map((url) => ({
+            url,
+            name: existingNames[url] || "",
+            enabled: addonRepository.isAddonEnabled(url)
+          }))
+      ];
+
+      addonRepository.setAddonDisplayNameOverrides(
+        mergedEntries.map((entry) => ({
+          url: entry.url,
+          name: entry.name || existingNames[entry.url] || ""
+        })),
+        { replace: true }
+      );
+      addonRepository.setAddonEnabledStates(mergedEntries, { replace: true });
+      await addonRepository.setAddonOrder(
+        mergedEntries.map((entry) => entry.url),
+        { silent: true }
+      );
+      addonRepository.notifyAddonsChanged("stremio-import");
+      await addonRepository.reloadConfiguredAddons({ force: true, includeDisabled: true });
+      state.addons = addonRepository.getConfiguredAddons({ includeDisabled: true });
+
+      if (!AuthManager.isAuthenticated) {
+        setStatus(
+          `${imported.length} addon(s) importado(s) localmente. Entre na sua conta para sincronizar.`,
+          "warning"
+        );
+      } else {
+        setStatus(`${imported.length} addon(s) importado(s). Sincronizando com a sua conta…`);
+        await rerender();
+        await AuthManager.refreshSessionIfNeeded?.({ force: true }).catch(() => false);
+        const profileSync = typeof ProfileSyncService !== "undefined" ? ProfileSyncService : null;
+        const librarySync = typeof LibrarySyncService !== "undefined" ? LibrarySyncService : null;
+        if (profileSync?.push) {
+          await profileSync.push().catch(() => false);
+        }
+        const synced = librarySync?.push
+          ? await librarySync.push({ automatic: false })
+          : await StartupSyncService.requestAddonSync();
+        if (synced) {
+          state.cloudOverviewText = "";
+          setStatus(
+            `${imported.length} addon(s) importado(s) do Stremio e sincronizado(s) com a sua conta!`,
+            "success"
+          );
+        } else {
+          setStatus(
+            `${imported.length} addon(s) importado(s) localmente, mas o envio para a nuvem falhou. Tente novamente.`,
+            "warning"
+          );
+        }
+      }
+    } catch (error) {
+      console.warn("Stremio addon backup import failed", error);
+      setStatus(
+        `Não foi possível importar o backup: ${String(error?.message || error || "JSON inválido")}`,
+        "error"
+      );
+    } finally {
+      state.isImportingBackup = false;
+      await rerender();
+    }
   };
 
   const requestAutosync = async () => {
@@ -636,6 +721,8 @@ export function createDesktopAddonManager({ requestRender, isActive } = {}) {
                 ${cloudOverviewMarkup}
               </div>
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
+                <button class="desktop-addon-action" type="button" data-addon-import-trigger ${state.isImportingBackup ? "disabled" : ""}>${state.isImportingBackup ? "Importando…" : "Importar Stremio (.json)"}</button>
+                <input type="file" accept=".json,application/json" data-addon-import-file hidden />
                 <button class="desktop-addon-action" type="button" data-addon-sync-pull ${state.isSyncingFromCloud ? "disabled" : ""}>${state.isSyncingFromCloud ? "Sincronizando…" : "Sincronizar da conta"}</button>
                 <span class="desktop-addon-count">${state.addons.length} installed</span>
               </div>
@@ -661,6 +748,17 @@ export function createDesktopAddonManager({ requestRender, isActive } = {}) {
 
     bind(container) {
       bindAddonStoreSubscription();
+      const importInput = container.querySelector("[data-addon-import-file]");
+      container.querySelector("[data-addon-import-trigger]")?.addEventListener("click", () => {
+        importInput?.click();
+      });
+      importInput?.addEventListener("change", (event) => {
+        const file = event.target?.files?.[0] || null;
+        if (event.target) event.target.value = "";
+        if (file) {
+          void importStremioBackup(file);
+        }
+      });
       container.querySelector("[data-addon-sync-pull]")?.addEventListener("click", () => {
         void syncFromCloud();
       });
