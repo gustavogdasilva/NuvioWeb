@@ -2994,7 +2994,7 @@ export const StreamScreen = {
                        <div class="stream-route-panel-heading">
                          <span class="stream-route-panel-title">${escapeHtml(
                            this.params?.downloadMode
-                             ? t("stream_download_panel_title", {}, "Baixar · Escolha uma fonte")
+                             ? t("downloads_download", {}, "Baixar")
                              : t("stream_panel_title", {}, "Streams")
                          )}</span>
                          ${this.renderStreamPanelSummary()}

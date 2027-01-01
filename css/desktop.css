@@ -2715,7 +2715,11 @@ html.is-hero-stream-hold * {
 }
 
 .desktop-browser #stream .stream-route-panel-title {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 16px;
   font-weight: 700;
   line-height: 1.2;

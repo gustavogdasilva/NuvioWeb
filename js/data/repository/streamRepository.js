@@ -236,12 +236,20 @@ class StreamRepository {
           return addonStreams;
         };
         let addonStreams = [];
-        const initial = nativeRef ? addonStreamIds(await baseIdentity(), type) : [videoId];
-        for (const id of initial) {
+        const baseIds = nativeRef
+          ? addonStreamIds(await baseIdentity(), type)
+          : Array.from(new Set([videoId, ...addonStreamIds(identity, type)].filter(Boolean)));
+        for (const id of baseIds) {
           addonStreams = await requestStreams(id);
           if (addonStreams.length) break;
         }
-        if (nativeRef && !addonStreams.length) {
+        const canExpandExternalIds = Boolean(
+          nativeRef ||
+          identity.tmdbId ||
+          identity.tvdbId ||
+          /^(?:tmdb|tvdb):/i.test(String(videoId || ""))
+        );
+        if (canExpandExternalIds && !addonStreams.length) {
           for (const id of addonStreamIds(await expandedIdentity(), type)) {
             addonStreams = await requestStreams(id);
             if (addonStreams.length) break;

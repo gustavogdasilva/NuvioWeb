@@ -237,3 +237,38 @@ test("the Jellyfin library index finds translated titles beyond the first page b
   }
   assert.deepEqual(pages, [0, 500]);
 });
+
+test("stream addons with tt idPrefixes resolve streams for tmdb: movie titles via externalIds", async (t) => {
+  const imdbAddon = {
+    id: "com.stremio.torrentio",
+    baseUrl: "https://torrentio.example.test",
+    displayName: "Torrentio",
+    resources: [{ name: "stream", types: ["movie"], idPrefixes: ["tt"] }]
+  };
+  t.mock.method(MediaConnectionsStore, "get", () => ({ servers: [] }));
+  t.mock.method(addonRepository, "getInstalledAddons", async () => [imdbAddon]);
+  t.mock.method(streamRepository, "getPluginStreams", async () => []);
+  t.mock.method(TmdbService, "externalIds", async (tmdbId, type) => {
+    assert.equal(tmdbId, "98765");
+    assert.equal(type, "movie");
+    return { imdbId: "tt18270542", tvdbId: null };
+  });
+  const requested = t.mock.method(
+    streamRepository,
+    "getStreamsFromAddon",
+    async (url, type, id) => {
+      assert.equal(url, imdbAddon.baseUrl);
+      assert.equal(type, "movie");
+      assert.equal(id, "tt18270542");
+      return { status: "success", data: [{ url: "https://cdn.example.test/ray-gunn.mkv" }] };
+    }
+  );
+  const result = await streamRepository.getStreamsFromAllAddons("movie", "tmdb:98765", {
+    itemId: "tmdb:98765",
+    title: "Ray Gunn"
+  });
+  assert.equal(requested.mock.callCount(), 1);
+  assert.equal(result.data.length, 1);
+  assert.equal(result.data[0].addonId, imdbAddon.id);
+  assert.equal(result.data[0].streams[0].url, "https://cdn.example.test/ray-gunn.mkv");
+});

@@ -2564,7 +2564,9 @@ export const MetaDetailsScreen = {
       return rawItemId;
     }
     try {
-      const tmdbId = await TmdbService.ensureTmdbId(rawItemId, itemType);
+      const tmdbId = await TmdbService.ensureTmdbId(rawItemId, itemType, {
+        requireEnabled: false
+      });
       if (!tmdbId) {
         return rawItemId;
       }
@@ -2572,9 +2574,14 @@ export const MetaDetailsScreen = {
         tmdbId,
         contentType: itemType,
         language: TmdbSettingsStore.get().language
-      });
-      const imdbId = String(enrichment?.imdbId || "").trim();
-      return imdbId || rawItemId;
+      }).catch(() => null);
+      const enrichedImdbId = String(enrichment?.imdbId || "").trim();
+      if (enrichedImdbId) {
+        return enrichedImdbId;
+      }
+      const external = await TmdbService.externalIds(tmdbId, itemType).catch(() => null);
+      const externalImdbId = String(external?.imdbId || "").trim();
+      return externalImdbId || rawItemId;
     } catch (error) {
       console.warn("Detail TMDB canonical id resolve failed", error);
       return rawItemId;
