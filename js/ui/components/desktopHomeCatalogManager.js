@@ -1,6 +1,7 @@
 import { bindListReorderDrag, deferWhileReordering } from "./listReorderDrag.js";
 import { AuthManager } from "../../core/auth/authManager.js";
 import { buildOrderedHomeCatalogItems } from "../../core/addons/homeCatalogs.js";
+import { buildPtBrCustomTitles } from "../../core/addons/homeCatalogPtBrTranslator.js";
 import { HomeCatalogStore } from "../../data/local/homeCatalogStore.js";
 import { CollectionsStore } from "../../data/local/collectionsStore.js";
 import { LayoutPreferences } from "../../data/local/layoutPreferences.js";
@@ -170,6 +171,27 @@ export function createDesktopHomeCatalogManager({ requestRender } = {}) {
     await saveOrder();
   };
 
+  const translateCategoriesPtBr = async () => {
+    if (!state.items.length) return;
+    const existing = HomeCatalogStore.get().customTitles || {};
+    const { customTitles, translatedCount } = buildPtBrCustomTitles(state.items, existing);
+    if (!translatedCount) {
+      setStatus("Todas as categorias reconhecidas já estão em Português (BR).", "success");
+      await rerender();
+      return;
+    }
+    const syncResult = HomeCatalogStore.setCustomTitles(customTitles);
+    await loadItems();
+    await saveAndSync(() => syncResult);
+    if (state.statusTone === "success") {
+      setStatus(
+        `${translatedCount} categoria(s) traduzida(s) para PT-BR e sincronizada(s)!`,
+        "success"
+      );
+      await rerender();
+    }
+  };
+
   const toggleVisibility = async (item) => {
     if (!item?.disableKey) return;
     const syncResult = HomeCatalogStore.toggleDisabled(item.disableKey);
@@ -276,16 +298,25 @@ export function createDesktopHomeCatalogManager({ requestRender } = {}) {
       const statusClass = state.statusTone ? ` is-${state.statusTone}` : "";
       const addonGroups = listAddonGroups();
       const quickActionsMarkup =
-        !state.isLoading && state.items.length > 1
+        !state.isLoading && state.items.length > 0
           ? `
             <div style="display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 4px;">
-              <button class="desktop-addon-action" type="button" data-home-catalog-order-by-addons style="min-height:32px;padding:0 12px;font-size:12px;">Ordenar pela ordem dos Addons</button>
-              ${addonGroups
-                .map(
-                  (group) =>
-                    `<button class="desktop-addon-action" type="button" data-home-catalog-promote-addon="${escapeHtml(group.key)}" style="min-height:32px;padding:0 12px;font-size:12px;">↑ Subir ${escapeHtml(group.label)} (${group.count})</button>`
-                )
-                .join("")}
+              <button class="desktop-addon-action" type="button" data-home-catalog-translate-ptbr style="min-height:32px;padding:0 12px;font-size:12px;">🇧🇷 Traduzir categorias (PT-BR)</button>
+              ${
+                state.items.length > 1
+                  ? `<button class="desktop-addon-action" type="button" data-home-catalog-order-by-addons style="min-height:32px;padding:0 12px;font-size:12px;">Ordenar pela ordem dos Addons</button>`
+                  : ""
+              }
+              ${
+                state.items.length > 1
+                  ? addonGroups
+                      .map(
+                        (group) =>
+                          `<button class="desktop-addon-action" type="button" data-home-catalog-promote-addon="${escapeHtml(group.key)}" style="min-height:32px;padding:0 12px;font-size:12px;">↑ Subir ${escapeHtml(group.label)} (${group.count})</button>`
+                      )
+                      .join("")
+                  : ""
+              }
             </div>
           `
           : "";
@@ -315,6 +346,11 @@ export function createDesktopHomeCatalogManager({ requestRender } = {}) {
     },
 
     bind(container) {
+      container
+        .querySelector("[data-home-catalog-translate-ptbr]")
+        ?.addEventListener("click", () => {
+          void translateCategoriesPtBr();
+        });
       container
         .querySelector("[data-home-catalog-order-by-addons]")
         ?.addEventListener("click", () => {
