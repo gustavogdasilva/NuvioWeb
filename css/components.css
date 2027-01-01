@@ -15684,14 +15684,17 @@ html[data-card-depth="true"][data-card-depth-trailers="true"] .detail-trailer-ca
    wrapping, and the gap follows it so the rhythm stays the same. */
 @media (max-width: 600px) {
   html[data-layout="mobile"] #detail .series-detail-actions {
-    --detail-action-size: clamp(30px, calc((100vw - 145px) / 5.7), 44px);
-    --detail-action-gap: calc(var(--detail-action-size) * 0.14);
-    flex-wrap: nowrap;
+    --detail-action-size: clamp(36px, calc((100vw - 145px) / 5.7), 44px);
+    --detail-action-gap: 10px;
+    flex-wrap: wrap;
+    justify-content: center;
     gap: var(--detail-action-gap);
   }
 
-  html[data-layout="mobile"] #detail .series-detail-actions .series-primary-btn {
+  html[data-layout="mobile"] #detail .series-detail-actions .series-primary-btn,
+  html[data-layout="mobile"] #detail .series-detail-actions .series-secondary-btn {
     flex: 0 0 auto;
+    width: auto;
     white-space: nowrap;
   }
 

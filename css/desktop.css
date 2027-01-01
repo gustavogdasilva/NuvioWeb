@@ -4407,13 +4407,28 @@ html.is-hero-stream-hold * {
   white-space: nowrap;
 }
 
-.desktop-browser .series-download-btn {
+.desktop-browser #detail .series-secondary-btn.series-download-btn {
+  flex: 0 0 auto;
+  width: auto;
+  min-width: fit-content;
+  height: 46px;
+  min-height: 46px;
+  padding: 0 18px;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
+  white-space: nowrap;
+  overflow: hidden;
 }
 
-.desktop-browser .series-download-btn.is-downloaded {
+.desktop-browser #detail .series-secondary-btn.series-download-btn .series-btn-svg {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+}
+
+.desktop-browser #detail .series-secondary-btn.series-download-btn.is-downloaded {
   border-color: rgb(var(--secondary-color-rgb) / 0.7);
   background: rgb(var(--secondary-color-rgb) / 0.2);
 }
