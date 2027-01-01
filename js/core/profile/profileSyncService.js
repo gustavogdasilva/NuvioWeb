@@ -14,6 +14,73 @@ const CLEAR_PROFILE_PIN_RPC = "clear_profile_pin";
 const VERIFY_PROFILE_PIN_RPC = "verify_profile_pin";
 const DELETE_PROFILE_DATA_RPC = "sync_delete_profile_data";
 const PROFILE_LOCK_STATE_KEY = "profileLockStates";
+const LOCAL_BUILTIN_AVATARS_KEY = "localBuiltinProfileAvatars";
+
+function isBuiltinAvatarId(value) {
+  return String(value || "")
+    .trim()
+    .startsWith("builtin-");
+}
+
+function sanitizeRemoteAvatarUrl(value) {
+  const raw = String(value || "").trim();
+  if (!raw || !/^https?:\/\//i.test(raw)) {
+    return null;
+  }
+  return raw;
+}
+
+function sanitizeRemoteAvatarId(avatarId, remoteAvatarUrl) {
+  if (remoteAvatarUrl) {
+    return null;
+  }
+  const trimmed = String(avatarId || "").trim();
+  if (!trimmed || isBuiltinAvatarId(trimmed)) {
+    return null;
+  }
+  return trimmed;
+}
+
+function readLocalBuiltinAvatarMap() {
+  const stored = LocalStore.get(LOCAL_BUILTIN_AVATARS_KEY, null);
+  return stored && typeof stored === "object" && !Array.isArray(stored) ? { ...stored } : {};
+}
+
+function persistLocalBuiltinAvatars(profiles = []) {
+  const next = readLocalBuiltinAvatarMap();
+  const seen = new Set();
+  for (const profile of Array.isArray(profiles) ? profiles : []) {
+    const profileIndex = Number(profile?.profileIndex || profile?.id || 1);
+    if (!Number.isFinite(profileIndex) || profileIndex <= 0) continue;
+    const key = String(Math.trunc(profileIndex));
+    seen.add(key);
+    const avatarId = String(profile?.avatarId || "").trim();
+    const avatarUrl = sanitizeRemoteAvatarUrl(profile?.avatarUrl);
+    if (!avatarUrl && isBuiltinAvatarId(avatarId)) {
+      next[key] = avatarId;
+    } else {
+      delete next[key];
+    }
+  }
+  for (const key of Object.keys(next)) {
+    if (!seen.has(key)) {
+      delete next[key];
+    }
+  }
+  LocalStore.set(LOCAL_BUILTIN_AVATARS_KEY, next);
+}
+
+function applyLocalBuiltinAvatars(profiles = []) {
+  const stored = readLocalBuiltinAvatarMap();
+  return (Array.isArray(profiles) ? profiles : []).map((profile) => {
+    const key = String(profile?.profileIndex || profile?.id || 1);
+    const localBuiltin = stored[key];
+    if (!profile?.avatarUrl && !profile?.avatarId && isBuiltinAvatarId(localBuiltin)) {
+      return { ...profile, avatarId: localBuiltin };
+    }
+    return profile;
+  });
+}
 
 function shouldTryLegacyTable(error) {
   if (!error) {
@@ -50,7 +117,13 @@ function mapProfileRow(row = {}) {
   return {
     id: String(normalizedIndex),
     profileIndex: normalizedIndex,
-    name: row.name || I18n.t("profile_default_name", { index: normalizedIndex }, { fallback: `Profile ${normalizedIndex}` }),
+    name:
+      row.name ||
+      I18n.t(
+        "profile_default_name",
+        { index: normalizedIndex },
+        { fallback: `Profile ${normalizedIndex}` }
+      ),
     avatarColorHex: row.avatar_color_hex || row.avatarColorHex || "#1E88E5",
     avatarId: row.avatar_id || row.avatarId || null,
     avatarUrl: row.avatar_url || row.avatarUrl || null,
@@ -100,7 +173,7 @@ export const ProfileSyncService = {
           );
         }
       }
-      const profiles = (rows || []).map((row) => mapProfileRow(row));
+      const profiles = applyLocalBuiltinAvatars((rows || []).map((row) => mapProfileRow(row)));
       if (profiles.length) {
         await ProfileManager.replaceProfiles(profiles);
       }
@@ -117,6 +190,7 @@ export const ProfileSyncService = {
         return false;
       }
       const profiles = await ProfileManager.getProfiles();
+      persistLocalBuiltinAvatars(profiles);
       try {
         await SupabaseApi.rpc(
           PUSH_RPC,
@@ -124,13 +198,13 @@ export const ProfileSyncService = {
             p_client_max_profiles: MAX_PROFILES,
             p_profiles: profiles.map((profile) => {
               const profileIndex = Number(profile.profileIndex || profile.id || 1);
-              const avatarUrl = String(profile.avatarUrl || "").trim() || null;
+              const avatarUrl = sanitizeRemoteAvatarUrl(profile.avatarUrl);
               return {
                 profile_index:
                   Number.isFinite(profileIndex) && profileIndex > 0 ? Math.trunc(profileIndex) : 1,
                 name: profile.name,
                 avatar_color_hex: profile.avatarColorHex || "#1E88E5",
-                avatar_id: avatarUrl ? null : profile.avatarId || null,
+                avatar_id: sanitizeRemoteAvatarId(profile.avatarId, avatarUrl),
                 avatar_url: avatarUrl,
                 uses_primary_addons: Boolean(profile.usesPrimaryAddons),
                 uses_primary_plugins: Boolean(profile.usesPrimaryPlugins)
@@ -141,13 +215,16 @@ export const ProfileSyncService = {
         );
         return true;
       } catch (rpcError) {
-        console.warn("Profile sync push RPC failed, falling back to table sync", rpcError);
+        if (!shouldTryProfileTableFallback(rpcError)) {
+          throw rpcError;
+        }
+        console.warn("Profile sync push RPC is unavailable, falling back to table sync", rpcError);
       }
 
       const ownerId = await AuthManager.getEffectiveUserId();
       const rows = profiles.map((profile) => {
         const profileIndex = Number(profile.profileIndex || profile.id || 1);
-        const avatarUrl = String(profile.avatarUrl || "").trim() || null;
+        const avatarUrl = sanitizeRemoteAvatarUrl(profile.avatarUrl);
         return {
           id: profile.id,
           owner_id: ownerId,
@@ -155,7 +232,7 @@ export const ProfileSyncService = {
             Number.isFinite(profileIndex) && profileIndex > 0 ? Math.trunc(profileIndex) : 1,
           name: profile.name,
           avatar_color_hex: profile.avatarColorHex || "#1E88E5",
-          avatar_id: avatarUrl ? null : profile.avatarId || null,
+          avatar_id: sanitizeRemoteAvatarId(profile.avatarId, avatarUrl),
           avatar_url: avatarUrl,
           uses_primary_addons: Boolean(profile.usesPrimaryAddons),
           uses_primary_plugins: Boolean(profile.usesPrimaryPlugins),
