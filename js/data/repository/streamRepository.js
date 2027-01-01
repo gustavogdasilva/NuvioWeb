@@ -206,6 +206,7 @@ class StreamRepository {
           announced = true;
           let addonStreams = [];
           let streamRequestSucceeded = false;
+          let streamErrorMessage = "";
           if (canStream) {
             const streamsResult = await this.getStreamsFromAddon(
               addon.baseUrl,
@@ -217,6 +218,10 @@ class StreamRepository {
               if (streamsResult.data.length) {
                 addonStreams = streamsResult.data;
               }
+            } else {
+              streamErrorMessage = String(
+                streamsResult?.message || streamsResult?.error || "error"
+              ).trim();
             }
           }
           // Match Android: when a declared stream endpoint succeeds with no
@@ -233,8 +238,12 @@ class StreamRepository {
               id
             );
           }
+          if (streamErrorMessage && !addonStreams.length) {
+            lastError = streamErrorMessage;
+          }
           return addonStreams;
         };
+        let lastError = "";
         let addonStreams = [];
         const baseIds = nativeRef
           ? addonStreamIds(await baseIdentity(), type)
@@ -254,6 +263,15 @@ class StreamRepository {
             addonStreams = await requestStreams(id);
             if (addonStreams.length) break;
           }
+        }
+        if (announced) {
+          options.onAddonResult?.({
+            addonName: addon.displayName || addon.name || addon.id,
+            status: addonStreams.length ? "success" : lastError ? "error" : "empty",
+            count: addonStreams.length,
+            error: lastError || "",
+            triedIds: Array.from(tried)
+          });
         }
         if (addonStreams.length === 0) {
           return null;

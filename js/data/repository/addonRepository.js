@@ -8,6 +8,7 @@ import { buildConfiguredAddonEntry } from "../../core/addons/addonRuntimeState.j
 // us, and the in-memory cache used to survive the whole page until a manual
 // sync. One background sweep per window keeps Home honest.
 const MANIFEST_REFRESH_TTL_MS = 30 * 60 * 1000;
+const MANIFEST_ERROR_TTL_MS = 15 * 1000;
 
 const ADDON_URLS_KEY = "installedAddonUrls";
 const ADDON_DISPLAY_NAMES_KEY = "installedAddonDisplayNames";
@@ -331,7 +332,11 @@ export class AddonRepository {
       }
       const cachedError = this.manifestErrorCache.get(cleanBaseUrl);
       if (cachedError) {
-        return cachedError;
+        const failedAt = Number(cachedError.at || 0);
+        if (failedAt && Date.now() - failedAt < MANIFEST_ERROR_TTL_MS) {
+          return cachedError.result || cachedError;
+        }
+        this.manifestErrorCache.delete(cleanBaseUrl);
       }
     }
 
@@ -360,7 +365,7 @@ export class AddonRepository {
         return { status: "success", data: this.withDisplayNameOverride(fallback) };
       }
 
-      this.manifestErrorCache.set(cleanBaseUrl, result);
+      this.manifestErrorCache.set(cleanBaseUrl, { result, at: Date.now() });
       return result;
     })();
 
@@ -446,7 +451,16 @@ export class AddonRepository {
     });
     const force = Boolean(options?.force);
     const cacheOnly = Boolean(options?.cacheOnly);
-    if (!force && this.installedAddonsCache && this.installedAddonsCacheKey === cacheKey) {
+    const hasExpiredManifestError = urls.some((url) => {
+      const entry = this.manifestErrorCache.get(this.canonicalizeUrl(url));
+      return Boolean(entry && Date.now() - Number(entry.at || 0) >= MANIFEST_ERROR_TTL_MS);
+    });
+    if (
+      !force &&
+      !hasExpiredManifestError &&
+      this.installedAddonsCache &&
+      this.installedAddonsCacheKey === cacheKey
+    ) {
       if (!cacheOnly) this.scheduleManifestRevalidation(urls);
       return [...this.installedAddonsCache];
     }

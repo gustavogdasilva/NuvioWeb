@@ -1152,6 +1152,7 @@ export const StreamScreen = {
     this.loading = true;
     this.error = "";
     this.streams = [];
+    this.streamDiagnosticResults = [];
     this.offlineDownloadMetadata = new Map();
     this.offlineLocalCopies = [];
     this.offlineSubtitleByDownload = new Map();
@@ -1325,6 +1326,15 @@ export const StreamScreen = {
         }
         upsertSourceChip(addon, "loading");
         this.requestRender({ delayMs: 120 });
+      },
+      onAddonResult: (entry) => {
+        if (token !== this.loadToken || !entry) {
+          return;
+        }
+        this.streamDiagnosticResults = [
+          ...(Array.isArray(this.streamDiagnosticResults) ? this.streamDiagnosticResults : []),
+          entry
+        ];
       },
       onChunk: (chunkResult) => {
         live?.update(chunkResult);
@@ -2897,6 +2907,70 @@ export const StreamScreen = {
     }
   },
 
+  renderEmptyStreamsState() {
+    const headline = t("stream_empty_filter", {}, "No sources found for this filter.");
+    const rawCount = Array.isArray(this.streams) ? this.streams.length : 0;
+    const videoId = String(this.params?.videoId || this.params?.itemId || "").trim();
+    const details = [];
+    const actions = [];
+
+    if (rawCount > 0) {
+      details.push(
+        `${rawCount} ${rawCount === 1 ? "fonte encontrada" : "fontes encontradas"}, mas ocultadas pelo filtro ativo.`
+      );
+      actions.push(
+        `<button type="button" class="stream-empty-action-btn focusable" data-action="clearStreamFilters">Mostrar todas as fontes</button>`
+      );
+    } else {
+      const configured = addonRepository.getConfiguredAddons?.() || [];
+      const failedManifests = configured.filter((entry) => entry?.failed);
+      const diagnostics = Array.isArray(this.streamDiagnosticResults)
+        ? this.streamDiagnosticResults
+        : [];
+      if (failedManifests.length) {
+        const names = failedManifests
+          .map((entry) => entry.displayName || entry.name || entry.baseUrl)
+          .slice(0, 4)
+          .join(", ");
+        details.push(
+          `Falha ao carregar manifesto de ${failedManifests.length} addon(s): ${names}.`
+        );
+      } else if (!diagnostics.length) {
+        const configuredCount = configured.length;
+        details.push(
+          configuredCount
+            ? `Nenhum addon de stream respondeu (${configuredCount} addon(s) ativo(s) no perfil; verifique Configurações → Addons).`
+            : "Nenhum addon instalado ou sincronizado neste perfil (verifique Configurações → Addons)."
+        );
+      } else {
+        const summary = diagnostics
+          .slice(0, 5)
+          .map((entry) => {
+            if (entry.status === "error") {
+              return `${entry.addonName}: erro (${entry.error || "rede/CORS"})`;
+            }
+            return `${entry.addonName}: 0 fontes`;
+          })
+          .join(" · ");
+        details.push(summary);
+      }
+      if (videoId) {
+        details.push(`ID pesquisado: ${videoId}`);
+      }
+      actions.push(
+        `<button type="button" class="stream-empty-action-btn focusable" data-action="refreshStreams">Tentar novamente</button>`
+      );
+    }
+
+    return `
+      <div class="stream-route-empty">
+        <div>${escapeHtml(headline)}</div>
+        ${details.map((line) => `<div style="margin-top:8px;font-size:13px;opacity:0.78;line-height:1.4;word-break:break-word;">${escapeHtml(line)}</div>`).join("")}
+        ${actions.length ? `<div style="margin-top:14px;display:flex;flex-wrap:wrap;gap:8px;justify-content:center;">${actions.join("")}</div>` : ""}
+      </div>
+    `;
+  },
+
   render() {
     this.cancelScheduledRender();
     if (this.autoResolvedPlaybackPending) {
@@ -2955,9 +3029,7 @@ export const StreamScreen = {
     } else if (this.error) {
       body = `<div class="stream-route-empty">${escapeHtml(this.error)}</div>`;
     } else if (!filtered.length) {
-      body = `<div class="stream-route-empty">${escapeHtml(
-        t("stream_empty_filter", {}, "No sources found for this filter.")
-      )}</div>`;
+      body = this.renderEmptyStreamsState();
     }
     body = `${topSections.html}${body}`;
 
@@ -3167,11 +3239,27 @@ export const StreamScreen = {
         this.showStreamToast(fallback.dataset.reason, { durationMs: 10000 });
         return;
       }
+      const clearFilters = target.closest("[data-action='clearStreamFilters']");
+      if (clearFilters) {
+        event.preventDefault();
+        event.stopPropagation();
+        this.addonFilter = "all";
+        this.addonPickerOpen = false;
+        PlayerSettingsStore.set({
+          filenameStreamDisplayMode: "ALL",
+          filenameStreamFilter: ["all"],
+          decodeStreamFilter: ["all"]
+        });
+        this._filteredStreamsCache = null;
+        this.render();
+        return;
+      }
       const refresh = target.closest("[data-action='refreshStreams']");
       if (refresh) {
         event.preventDefault();
         event.stopPropagation();
         this.addonPickerOpen = false;
+        addonRepository.prepareForReconnect?.();
         // Bumping the token abandons whatever is still in flight, which is the
         // point: a refresh that waited for the answers it is replacing would be
         // no refresh at all.
