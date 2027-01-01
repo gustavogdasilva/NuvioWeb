@@ -10019,16 +10019,44 @@ export const HomeScreen = {
 
     // Seed missing order keys from manifest order before progressive requests
     // can add rows in network-completion order.
-    HomeCatalogStore.ensureOrderKeys(
+    const orderedCatalogKeys = HomeCatalogStore.ensureOrderKeys(
       uniqueCatalogDescriptors.map((catalog) =>
         buildCatalogOrderKey(catalog.addonId, catalog.type, catalog.catalogId)
       )
     );
+    const homeCatalogPrefsForLoad = HomeCatalogStore.get();
+    const disabledCatalogKeysForLoad = new Set(homeCatalogPrefsForLoad.disabled || []);
+    const catalogOrderIndex = new Map(orderedCatalogKeys.map((key, index) => [key, index]));
+    const activeCatalogDescriptors = uniqueCatalogDescriptors
+      .filter((catalog) => {
+        const orderKey = buildCatalogOrderKey(catalog.addonId, catalog.type, catalog.catalogId);
+        const disableKey = buildCatalogDisableKey(
+          catalog.addonBaseUrl,
+          catalog.type,
+          catalog.catalogId,
+          catalog.catalogName
+        );
+        return (
+          !disabledCatalogKeysForLoad.has(orderKey) && !disabledCatalogKeysForLoad.has(disableKey)
+        );
+      })
+      .sort((left, right) => {
+        const leftKey = buildCatalogOrderKey(left.addonId, left.type, left.catalogId);
+        const rightKey = buildCatalogOrderKey(right.addonId, right.type, right.catalogId);
+        const leftIdx = catalogOrderIndex.has(leftKey)
+          ? catalogOrderIndex.get(leftKey)
+          : Number.MAX_SAFE_INTEGER;
+        const rightIdx = catalogOrderIndex.has(rightKey)
+          ? catalogOrderIndex.get(rightKey)
+          : Number.MAX_SAFE_INTEGER;
+        return leftIdx - rightIdx;
+      });
 
     const initialCatalogLoad = this.getInitialCatalogLoadCount();
-    const initialDescriptors = uniqueCatalogDescriptors.slice(0, initialCatalogLoad);
-    const deferredDescriptors = uniqueCatalogDescriptors.slice(initialCatalogLoad);
+    const initialDescriptors = activeCatalogDescriptors.slice(0, initialCatalogLoad);
+    const deferredDescriptors = activeCatalogDescriptors.slice(initialCatalogLoad);
 
+    const existingSmartHomeRows = (this.rows || []).filter((row) => row?.rowKind === "smart-home");
     const progressiveInitialRows = new Map();
     const initialRows = await this.fetchCatalogRows(initialDescriptors, {
       allowLoading: true,
@@ -10041,7 +10069,7 @@ export const HomeScreen = {
         }
         progressiveInitialRows.set(row.homeCatalogKey, row);
         this.rows = this.sortAndFilterRows(
-          Array.from(progressiveInitialRows.values()),
+          [...existingSmartHomeRows, ...Array.from(progressiveInitialRows.values())],
           this.collections
         );
         this.refreshHeroCandidates();
@@ -10069,7 +10097,7 @@ export const HomeScreen = {
             [...(this.rows || []), ...initialRows].map((row) => [row.homeCatalogKey, row])
           ).values()
         )
-      : initialRows;
+      : [...existingSmartHomeRows, ...initialRows];
     this.rows = this.sortAndFilterRows(nextInitialRows, this.collections);
     if (preserveContinueWatching) {
       this.continueWatchingLoading = false;
@@ -10471,6 +10499,9 @@ export const HomeScreen = {
           ) {
             this.requestBackgroundRender();
           }
+          if (this.continueWatchingDisplay.length || this.watchedItems?.length) {
+            this.loadSmartHomeRecommendations(token, loadProfileId);
+          }
         } catch (error) {
           console.warn("Continue watching async enrichment failed", error);
           this.continueWatchingLoading = false;
@@ -10653,7 +10684,10 @@ export const HomeScreen = {
 
   loadSmartHomeRecommendations(token, loadProfileId) {
     if (isBrowserOfflineNow()) return;
-    const watchedItems = WatchedItemsStore.listForProfile(loadProfileId) || [];
+    const watchedItems = [
+      ...(Array.isArray(this.watchedItems) ? this.watchedItems : []),
+      ...(WatchedItemsStore.listForProfile(loadProfileId) || [])
+    ];
     const continueWatching = [
       ...(Array.isArray(this.continueWatchingDisplay) ? this.continueWatchingDisplay : []),
       ...(WatchProgressStore.listForProfile(loadProfileId) || [])
@@ -10692,6 +10726,8 @@ export const HomeScreen = {
         if (!this.heroItem) {
           this.heroItem = this.pickInitialHero();
         }
+        this.isInitialHomeLoading = false;
+        this.hasLoadedOnce = true;
         this.requestBackgroundRender();
       })
       .catch((error) => {

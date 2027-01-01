@@ -224,7 +224,7 @@ self.addEventListener("fetch", (event) => {
   // SUPABASE_URL turns every cloud call into a relative URL, answered by
   // whatever served the page with a 404, for the rest of that page's life and
   // with no way back. So the last copy that was fetched stands in.
-  if (url.pathname === "/nuvio.env.js") {
+  if (url.pathname === "/nuvio.env.js" || url.pathname.endsWith("/nuvio.env.js")) {
     event.respondWith(
       fetch(request)
         .then((response) => {
@@ -243,7 +243,7 @@ self.addEventListener("fetch", (event) => {
   // The lazy remux/decode runtime is not in APP_SHELL. When an offline download
   // exists, the page caches its versioned files in this separate cache; serve
   // them offline and keep any online misses for the next run.
-  const runtimeMatch = /^\/assets\/libs\/remux\/([a-z0-9-]+)\//.exec(url.pathname);
+  const runtimeMatch = /(?:^|\/)assets\/libs\/remux\/([a-z0-9-]+)\//.exec(url.pathname);
   if (runtimeMatch) {
     const runtimeCache = `${OFFLINE_RUNTIME_CACHE_PREFIX}${runtimeMatch[1]}`;
     event.respondWith(
@@ -261,7 +261,15 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(fetch(request).catch(() => caches.match("./index.html")));
     return;
   }
-  if (!APP_SHELL.some((entry) => url.pathname.endsWith(entry.replace(/^\.\//, "")))) return;
+  const scopePath = new URL(self.registration.scope).pathname;
+  const isAppShellAsset = APP_SHELL.some((entry) => {
+    const suffix = entry.replace(/^\.\//, "");
+    if (!suffix) {
+      return url.pathname === scopePath || url.pathname === `${scopePath}index.html`;
+    }
+    return url.pathname.endsWith(`/${suffix}`);
+  });
+  if (!isAppShellAsset) return;
   const rangeHeader = request.headers.get("Range");
   event.respondWith(
     caches.match(request, { ignoreSearch: true }).then((cached) => {

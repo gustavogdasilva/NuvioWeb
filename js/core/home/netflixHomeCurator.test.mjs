@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildFallbackSmartHomeRows, selectRecommendationSeeds } from "./netflixHomeCurator.js";
+import {
+  buildFallbackSmartHomeRows,
+  loadNetflixSmartHomeRows,
+  selectRecommendationSeeds
+} from "./netflixHomeCurator.js";
 
 test("selectRecommendationSeeds picks most recent unique watched and continue-watching titles", () => {
   const seeds = selectRecommendationSeeds({
@@ -48,4 +52,101 @@ test("buildFallbackSmartHomeRows builds a curated top-rated row when no TMDB key
   assert.equal(rows[0].catalogName, "Mais bem avaliados");
   assert.equal(rows[0].result.data.items.length, 4);
   assert.equal(rows[0].result.data.items[0].name, "A");
+});
+
+test("loadNetflixSmartHomeRows falls back to public Cinemeta catalogs and genre-based recommendations without TMDB API key", async () => {
+  const movieMetas = [
+    {
+      id: "tt10",
+      name: "Dune",
+      type: "movie",
+      poster: "p10",
+      imdbRating: "8.2",
+      genres: ["Sci-Fi", "Action"]
+    },
+    {
+      id: "tt11",
+      name: "Blade Runner",
+      type: "movie",
+      poster: "p11",
+      imdbRating: "8.1",
+      genres: ["Sci-Fi"]
+    },
+    {
+      id: "tt12",
+      name: "Interstellar",
+      type: "movie",
+      poster: "p12",
+      imdbRating: "8.7",
+      genres: ["Sci-Fi", "Drama"]
+    },
+    {
+      id: "tt13",
+      name: "Arrival",
+      type: "movie",
+      poster: "p13",
+      imdbRating: "7.9",
+      genres: ["Sci-Fi"]
+    },
+    {
+      id: "tt14",
+      name: "Ex Machina",
+      type: "movie",
+      poster: "p14",
+      imdbRating: "7.7",
+      genres: ["Sci-Fi"]
+    },
+    {
+      id: "tt15",
+      name: "Mad Max",
+      type: "movie",
+      poster: "p15",
+      imdbRating: "8.1",
+      genres: ["Action"]
+    }
+  ];
+  const seriesMetas = [
+    {
+      id: "tt20",
+      name: "Dark",
+      type: "series",
+      poster: "p20",
+      imdbRating: "8.7",
+      genres: ["Sci-Fi", "Mystery"]
+    },
+    {
+      id: "tt21",
+      name: "Severance",
+      type: "series",
+      poster: "p21",
+      imdbRating: "8.7",
+      genres: ["Sci-Fi"]
+    }
+  ];
+  const mockFetch = async (url) => ({
+    ok: true,
+    json: async () => ({
+      metas: String(url).includes("/series/") ? seriesMetas : movieMetas
+    })
+  });
+
+  const rows = await loadNetflixSmartHomeRows({
+    profileId: "test-public-fallback",
+    continueWatching: [{ contentId: "tt10", title: "Dune", contentType: "movie", updatedAt: 9000 }],
+    watchedItems: [],
+    existingCatalogRows: [],
+    fetchImpl: mockFetch
+  });
+
+  const keys = rows.map((row) => row.homeCatalogKey);
+  assert.ok(keys.includes("smart-home:trending-week"), "expected trending-week row");
+  assert.ok(keys.includes("smart-home:trending-movies"), "expected trending-movies row");
+  assert.ok(keys.includes("smart-home:trending-series"), "expected trending-series row");
+  assert.ok(keys.includes("smart-home:top-rated"), "expected top-rated row");
+  const becauseRow = rows.find((row) => row.homeCatalogKey.startsWith("smart-home:because-movie-"));
+  assert.ok(becauseRow, "expected personalized because-you-watched row");
+  assert.ok(
+    becauseRow.result.data.items.every((item) => item.id !== "tt10"),
+    "should exclude the already-watched seed title"
+  );
 });

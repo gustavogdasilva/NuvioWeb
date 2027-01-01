@@ -7,8 +7,11 @@ import { TmdbService } from "../tmdb/tmdbService.js";
 import { I18n } from "../../i18n/index.js";
 
 const TMDB_BASE_URL = "https://api.themoviedb.org/3";
+const CINEMETA_BASE_URL = "https://v3-cinemeta.strem.io";
 const CACHE_TTL_MS = 15 * 60 * 1000;
+const FETCH_TIMEOUT_MS = 6000;
 const smartHomeCache = new Map();
+const cinemetaCatalogCache = new Map();
 
 function isPortugueseLocale(lang = "") {
   return String(lang || I18n.getLocale?.() || "")
@@ -26,6 +29,38 @@ function tmdbImageUrl(path, size = "w342") {
   if (!raw) return "";
   if (/^https?:\/\//i.test(raw)) return raw;
   return `https://image.tmdb.org/t/p/${size}${raw.startsWith("/") ? raw : `/${raw}`}`;
+}
+
+function fetchWithTimeout(fetchImpl, url, { signal, timeoutMs = FETCH_TIMEOUT_MS } = {}) {
+  if (typeof fetchImpl !== "function") {
+    return Promise.resolve(null);
+  }
+  let timer = null;
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const onAbort = () => controller?.abort();
+  if (signal && controller) {
+    if (signal.aborted) {
+      controller.abort();
+    } else {
+      signal.addEventListener?.("abort", onAbort, { once: true });
+    }
+  }
+  const effectiveSignal = controller ? controller.signal : signal;
+  const timeoutPromise = new Promise((resolve) => {
+    timer = setTimeout(() => {
+      controller?.abort();
+      resolve(null);
+    }, timeoutMs);
+  });
+  return Promise.race([
+    fetchImpl(url, effectiveSignal ? { signal: effectiveSignal } : {}).catch(() => null),
+    timeoutPromise
+  ]).finally(() => {
+    if (timer) clearTimeout(timer);
+    if (signal && controller) {
+      signal.removeEventListener?.("abort", onAbort);
+    }
+  });
 }
 
 function normalizeTmdbItem(item = {}, fallbackMediaType = "movie") {
@@ -65,6 +100,35 @@ function normalizeTmdbItem(item = {}, fallbackMediaType = "movie") {
         ? Number(item.vote_average.toFixed(1))
         : null,
     popularity: Number(item.popularity || 0) || 0
+  };
+}
+
+function normalizeCinemetaItem(meta = {}, fallbackType = "movie") {
+  const id = String(meta?.id || "").trim();
+  const name = String(meta?.name || "").trim();
+  const poster = String(meta?.poster || "").trim();
+  if (!id || !name || !poster) return null;
+  const type =
+    String(meta?.type || fallbackType || "movie").toLowerCase() === "series" ? "series" : "movie";
+  const ratingNum = Number(meta?.imdbRating);
+  const genres = Array.isArray(meta?.genres)
+    ? meta.genres.map((g) => String(g || "").trim()).filter(Boolean)
+    : [];
+  return {
+    id,
+    type,
+    name,
+    poster,
+    background: String(meta?.background || "").trim(),
+    backdrop: String(meta?.background || "").trim(),
+    logo: String(meta?.logo || "").trim(),
+    description: String(meta?.description || "").trim(),
+    releaseInfo: String(meta?.releaseInfo || "").trim(),
+    genres,
+    imdbRating: Number.isFinite(ratingNum) && ratingNum > 0 ? Number(ratingNum.toFixed(1)) : null,
+    addonBaseUrl: CINEMETA_BASE_URL,
+    addonId: "com.linvo.cinemeta",
+    addonName: "Cinemeta"
   };
 }
 
@@ -110,7 +174,16 @@ export function selectRecommendationSeeds({
       rawType === "series" || rawType === "tv" || rawType === "episode" ? "series" : "movie";
     const updatedAt =
       Number(entry.updatedAt || entry.watchedAt || entry.lastWatched || fallbackTimestamp) || 0;
-    combined.push({ id: rawId, title, type, updatedAt });
+    const genres = Array.isArray(entry.genres)
+      ? entry.genres
+          .map((g) =>
+            String(g || "")
+              .trim()
+              .toLowerCase()
+          )
+          .filter(Boolean)
+      : [];
+    combined.push({ id: rawId, title, type, updatedAt, genres });
   };
 
   (Array.isArray(continueWatching) ? continueWatching : []).forEach((item, index) =>
@@ -157,12 +230,119 @@ async function fetchTmdbList(
 ) {
   const separator = path.includes("?") ? "&" : "?";
   const url = `${TMDB_BASE_URL}${path}${separator}api_key=${encodeURIComponent(apiKey)}&language=${encodeURIComponent(language)}&page=1`;
-  const response = await fetchImpl(url, { signal });
+  const response = await fetchWithTimeout(fetchImpl, url, { signal });
   if (!response?.ok) return [];
   const data = await response.json();
   return (Array.isArray(data?.results) ? data.results : [])
     .map((item) => normalizeTmdbItem(item, fallbackType))
     .filter((item) => item && item.poster);
+}
+
+async function fetchCinemetaList(type, catalogId, { fetchImpl = globalThis.fetch, signal } = {}) {
+  const cacheKey = `${type}:${catalogId}`;
+  const cached = cinemetaCatalogCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < CACHE_TTL_MS) {
+    return cached.items;
+  }
+  const url = `${CINEMETA_BASE_URL}/catalog/${encodeURIComponent(type)}/${encodeURIComponent(catalogId)}.json`;
+  const response = await fetchWithTimeout(fetchImpl, url, { signal });
+  if (!response?.ok) return [];
+  const data = await response.json().catch(() => null);
+  const items = (Array.isArray(data?.metas) ? data.metas : [])
+    .map((meta) => normalizeCinemetaItem(meta, type))
+    .filter(Boolean);
+  if (items.length) {
+    cinemetaCatalogCache.set(cacheKey, { at: Date.now(), items });
+  }
+  return items;
+}
+
+function interleaveUnique(left = [], right = [], limit = 18) {
+  const out = [];
+  const seen = new Set();
+  const maxLen = Math.max(left.length, right.length);
+  for (let index = 0; index < maxLen && out.length < limit; index += 1) {
+    for (const candidate of [left[index], right[index]]) {
+      if (!candidate?.id) continue;
+      const key = String(candidate.id).toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(candidate);
+      if (out.length >= limit) break;
+    }
+  }
+  return out;
+}
+
+function buildGenreBasedBecauseRows({
+  seeds = [],
+  pool = [],
+  watchedLookup = new Set(),
+  language = ""
+} = {}) {
+  if (!seeds.length || !pool.length) return [];
+  const poolById = new Map(
+    pool.map((item) => [
+      String(item.id || "")
+        .toLowerCase()
+        .split(":")[0],
+      item
+    ])
+  );
+  const rows = [];
+  for (const seed of seeds) {
+    const baseId = String(seed.id || "")
+      .toLowerCase()
+      .split(":")[0];
+    const matchedSeed = poolById.get(baseId);
+    const seedGenres = new Set(
+      (seed.genres?.length ? seed.genres : matchedSeed?.genres || [])
+        .map((g) =>
+          String(g || "")
+            .trim()
+            .toLowerCase()
+        )
+        .filter(Boolean)
+    );
+    const candidates = pool
+      .filter((item) => {
+        const itemBaseId = String(item.id || "")
+          .toLowerCase()
+          .split(":")[0];
+        if (!itemBaseId || itemBaseId === baseId || watchedLookup.has(itemBaseId)) return false;
+        return item.type === seed.type;
+      })
+      .map((item) => {
+        const itemGenres = (Array.isArray(item.genres) ? item.genres : []).map((g) =>
+          String(g || "")
+            .trim()
+            .toLowerCase()
+        );
+        const overlap = seedGenres.size ? itemGenres.filter((g) => seedGenres.has(g)).length : 0;
+        const rating = Number(item.imdbRating || item.tmdbRating || 0) || 0;
+        return { item, overlap, score: overlap * 10 + rating };
+      })
+      .filter((entry) => (seedGenres.size ? entry.overlap > 0 : true))
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 18)
+      .map((entry) => entry.item);
+
+    if (candidates.length >= 4) {
+      rows.push(
+        buildSmartHomeRow({
+          id: `because-${seed.type}-${baseId.replace(/[^a-z0-9_-]/g, "")}`,
+          title: localizedLabel(
+            `Porque você assistiu ${seed.title}`,
+            `Because you watched ${seed.title}`,
+            language
+          ),
+          type: seed.type,
+          items: candidates
+        })
+      );
+    }
+  }
+  return rows.filter(Boolean);
 }
 
 /**
@@ -210,6 +390,94 @@ export function buildFallbackSmartHomeRows({ catalogRows = [], language = "" } =
   return rows.filter(Boolean);
 }
 
+async function loadPublicCinemetaSmartHomeRows({
+  language = "pt-BR",
+  seeds = [],
+  watchedLookup = new Set(),
+  existingCatalogRows = [],
+  fetchImpl = globalThis.fetch,
+  signal
+} = {}) {
+  const [topMovies, topSeries, ratedMovies, ratedSeries] = await Promise.all([
+    fetchCinemetaList("movie", "top", { fetchImpl, signal }).catch(() => []),
+    fetchCinemetaList("series", "top", { fetchImpl, signal }).catch(() => []),
+    fetchCinemetaList("movie", "imdbRating", { fetchImpl, signal }).catch(() => []),
+    fetchCinemetaList("series", "imdbRating", { fetchImpl, signal }).catch(() => [])
+  ]);
+
+  const combinedPool = [];
+  const poolSeen = new Set();
+  const pushPool = (items = []) => {
+    for (const item of items) {
+      const id = String(item?.id || "").trim();
+      if (!id || !item?.poster || poolSeen.has(id)) continue;
+      poolSeen.add(id);
+      combinedPool.push(item);
+    }
+  };
+  pushPool(topMovies);
+  pushPool(topSeries);
+  pushPool(ratedMovies);
+  pushPool(ratedSeries);
+  for (const row of Array.isArray(existingCatalogRows) ? existingCatalogRows : []) {
+    if (row?.rowKind === "smart-home" || row?.rowKind === "collection") continue;
+    pushPool(row?.result?.data?.items || []);
+  }
+
+  if (!combinedPool.length) {
+    return buildFallbackSmartHomeRows({ catalogRows: existingCatalogRows, language });
+  }
+
+  const trendingWeek = interleaveUnique(topMovies, topSeries, 18);
+  const topRatedCandidates = interleaveUnique(
+    [...ratedMovies, ...topMovies]
+      .filter((item) => Number(item.imdbRating || 0) >= 7.2)
+      .sort((a, b) => Number(b.imdbRating || 0) - Number(a.imdbRating || 0)),
+    [...ratedSeries, ...topSeries]
+      .filter((item) => Number(item.imdbRating || 0) >= 7.2)
+      .sort((a, b) => Number(b.imdbRating || 0) - Number(a.imdbRating || 0)),
+    18
+  );
+  const becauseRows = buildGenreBasedBecauseRows({
+    seeds,
+    pool: combinedPool,
+    watchedLookup,
+    language
+  });
+
+  const rows = [
+    buildSmartHomeRow({
+      id: "trending-week",
+      title: localizedLabel("Em alta esta semana", "Trending This Week", language),
+      type: "movie",
+      items: trendingWeek
+    }),
+    ...becauseRows,
+    buildSmartHomeRow({
+      id: "trending-movies",
+      title: localizedLabel("Filmes populares da semana", "Popular Movies This Week", language),
+      type: "movie",
+      items: topMovies.slice(0, 18)
+    }),
+    buildSmartHomeRow({
+      id: "trending-series",
+      title: localizedLabel("Séries populares da semana", "Popular Series This Week", language),
+      type: "series",
+      items: topSeries.slice(0, 18)
+    }),
+    buildSmartHomeRow({
+      id: "top-rated",
+      title: localizedLabel("Mais bem avaliados", "Top Rated", language),
+      type: "movie",
+      items: topRatedCandidates
+    })
+  ].filter(Boolean);
+
+  return rows.length
+    ? rows
+    : buildFallbackSmartHomeRows({ catalogRows: existingCatalogRows, language });
+}
+
 export async function loadNetflixSmartHomeRows({
   profileId = "default",
   continueWatching = [],
@@ -223,19 +491,30 @@ export async function loadNetflixSmartHomeRows({
   const apiKey = getEffectiveTmdbApiKey();
   const language = normalizeTmdbLanguageCode(settings.language || I18n.getLocale?.() || "pt-BR");
 
-  if (!apiKey) {
-    return buildFallbackSmartHomeRows({ catalogRows: existingCatalogRows, language });
-  }
-
   const seeds = selectRecommendationSeeds({ continueWatching, watchedItems, maxSeeds: 2 });
   const seedKey = seeds.map((seed) => `${seed.type}:${seed.id}`).join("|");
-  const cacheKey = `${profileId}|${language}|${seedKey}`;
+  const cacheKey = `${profileId}|${apiKey ? "tmdb" : "public"}|${language}|${seedKey}`;
   const cached = smartHomeCache.get(cacheKey);
   if (cached && Date.now() - cached.at < CACHE_TTL_MS) {
     return cached.rows;
   }
 
   const watchedLookup = buildWatchedIdLookup(watchedItems, continueWatching);
+
+  if (!apiKey) {
+    const publicRows = await loadPublicCinemetaSmartHomeRows({
+      language,
+      seeds,
+      watchedLookup,
+      existingCatalogRows,
+      fetchImpl,
+      signal
+    });
+    if (publicRows.length) {
+      smartHomeCache.set(cacheKey, { at: Date.now(), rows: publicRows });
+    }
+    return publicRows;
+  }
 
   const [trendingAll, trendingMovies, trendingTv, topMovies, topTv, becauseRows] =
     await Promise.all([
@@ -299,12 +578,7 @@ export async function loadNetflixSmartHomeRows({
       )
     ]);
 
-  const interleavedTopRated = [];
-  const maxTop = Math.max(topMovies.length, topTv.length);
-  for (let index = 0; index < maxTop && interleavedTopRated.length < 18; index += 1) {
-    if (topMovies[index]) interleavedTopRated.push(topMovies[index]);
-    if (topTv[index] && interleavedTopRated.length < 18) interleavedTopRated.push(topTv[index]);
-  }
+  const interleavedTopRated = interleaveUnique(topMovies, topTv, 18);
 
   const rows = [
     buildSmartHomeRow({
@@ -336,6 +610,19 @@ export async function loadNetflixSmartHomeRows({
 
   if (rows.length) {
     smartHomeCache.set(cacheKey, { at: Date.now(), rows });
+    return rows;
   }
-  return rows;
+
+  const publicFallbackRows = await loadPublicCinemetaSmartHomeRows({
+    language,
+    seeds,
+    watchedLookup,
+    existingCatalogRows,
+    fetchImpl,
+    signal
+  });
+  if (publicFallbackRows.length) {
+    smartHomeCache.set(cacheKey, { at: Date.now(), rows: publicFallbackRows });
+  }
+  return publicFallbackRows;
 }
