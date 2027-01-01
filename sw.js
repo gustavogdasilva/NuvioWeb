@@ -1,4 +1,4 @@
-const CACHE_NAME = "nuvio-app-shell-0.3.0-bca36fe1b064";
+const CACHE_NAME = "nuvio-app-shell-0.3.0-9194663d6a4e";
 const OFFLINE_RUNTIME_CACHE_PREFIX = "nuvio-offline-runtime-";
 const LOCALE_ASSETS = ["./res/values/strings.xml","./res/values-ar/strings.xml","./res/values-bs/strings.xml","./res/values-cs/strings.xml","./res/values-de/strings.xml","./res/values-el/strings.xml","./res/values-es/strings.xml","./res/values-es-419/strings.xml","./res/values-fr/strings.xml","./res/values-he/strings.xml","./res/values-hi/strings.xml","./res/values-hu/strings.xml","./res/values-id/strings.xml","./res/values-it/strings.xml","./res/values-ja/strings.xml","./res/values-lt/strings.xml","./res/values-nl/strings.xml","./res/values-no/strings.xml","./res/values-pl/strings.xml","./res/values-pt-br/strings.xml","./res/values-pt-pt/strings.xml","./res/values-ro/strings.xml","./res/values-ru/strings.xml","./res/values-sk/strings.xml","./res/values-sl/strings.xml","./res/values-sv/strings.xml","./res/values-ta/strings.xml","./res/values-tr/strings.xml","./res/values-vi/strings.xml","./res/values-zh-cn/strings.xml"];
 const APP_SHELL = [
@@ -224,7 +224,7 @@ self.addEventListener("fetch", (event) => {
   // SUPABASE_URL turns every cloud call into a relative URL, answered by
   // whatever served the page with a 404, for the rest of that page's life and
   // with no way back. So the last copy that was fetched stands in.
-  if (url.pathname === "/nuvio.env.js") {
+  if (url.pathname === "/nuvio.env.js" || url.pathname.endsWith("/nuvio.env.js")) {
     event.respondWith(
       fetch(request)
         .then((response) => {
@@ -243,7 +243,7 @@ self.addEventListener("fetch", (event) => {
   // The lazy remux/decode runtime is not in APP_SHELL. When an offline download
   // exists, the page caches its versioned files in this separate cache; serve
   // them offline and keep any online misses for the next run.
-  const runtimeMatch = /^\/assets\/libs\/remux\/([a-z0-9-]+)\//.exec(url.pathname);
+  const runtimeMatch = /(?:^|\/)assets\/libs\/remux\/([a-z0-9-]+)\//.exec(url.pathname);
   if (runtimeMatch) {
     const runtimeCache = `${OFFLINE_RUNTIME_CACHE_PREFIX}${runtimeMatch[1]}`;
     event.respondWith(
@@ -261,7 +261,15 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(fetch(request).catch(() => caches.match("./index.html")));
     return;
   }
-  if (!APP_SHELL.some((entry) => url.pathname.endsWith(entry.replace(/^\.\//, "")))) return;
+  const scopePath = new URL(self.registration.scope).pathname;
+  const isAppShellAsset = APP_SHELL.some((entry) => {
+    const suffix = entry.replace(/^\.\//, "");
+    if (!suffix) {
+      return url.pathname === scopePath || url.pathname === `${scopePath}index.html`;
+    }
+    return url.pathname.endsWith(`/${suffix}`);
+  });
+  if (!isAppShellAsset) return;
   const rangeHeader = request.headers.get("Range");
   event.respondWith(
     caches.match(request, { ignoreSearch: true }).then((cached) => {
