@@ -228,7 +228,6 @@ import {
   shouldRenderContinueWatchingProgress,
   uniqueNonEmptyValues
 } from "./homeUtils.js";
-import { loadNetflixSmartHomeRows } from "../../../core/home/netflixHomeCurator.js";
 
 export { escapeAttribute, escapeHtml, formatCatalogRowTitle } from "./homeUtils.js";
 
@@ -10056,7 +10055,6 @@ export const HomeScreen = {
     const initialDescriptors = activeCatalogDescriptors.slice(0, initialCatalogLoad);
     const deferredDescriptors = activeCatalogDescriptors.slice(initialCatalogLoad);
 
-    const existingSmartHomeRows = (this.rows || []).filter((row) => row?.rowKind === "smart-home");
     const progressiveInitialRows = new Map();
     const initialRows = await this.fetchCatalogRows(initialDescriptors, {
       allowLoading: true,
@@ -10069,7 +10067,7 @@ export const HomeScreen = {
         }
         progressiveInitialRows.set(row.homeCatalogKey, row);
         this.rows = this.sortAndFilterRows(
-          [...existingSmartHomeRows, ...Array.from(progressiveInitialRows.values())],
+          Array.from(progressiveInitialRows.values()),
           this.collections
         );
         this.refreshHeroCandidates();
@@ -10097,7 +10095,7 @@ export const HomeScreen = {
             [...(this.rows || []), ...initialRows].map((row) => [row.homeCatalogKey, row])
           ).values()
         )
-      : [...existingSmartHomeRows, ...initialRows];
+      : initialRows;
     this.rows = this.sortAndFilterRows(nextInitialRows, this.collections);
     if (preserveContinueWatching) {
       this.continueWatchingLoading = false;
@@ -10141,7 +10139,6 @@ export const HomeScreen = {
     this.hasLoadedOnce = true;
     await this.waitForHeroArtworkDecision();
     this.render();
-    this.loadSmartHomeRecommendations(token, loadProfileId);
     logHomePerf("loadData", {
       phase: "first-render",
       ms: Number((homePerfNow() - loadStart).toFixed(2)),
@@ -10499,9 +10496,6 @@ export const HomeScreen = {
           ) {
             this.requestBackgroundRender();
           }
-          if (this.continueWatchingDisplay.length || this.watchedItems?.length) {
-            this.loadSmartHomeRecommendations(token, loadProfileId);
-          }
         } catch (error) {
           console.warn("Continue watching async enrichment failed", error);
           this.continueWatchingLoading = false;
@@ -10682,68 +10676,12 @@ export const HomeScreen = {
     return fetchedRows;
   },
 
-  loadSmartHomeRecommendations(token, loadProfileId) {
-    if (isBrowserOfflineNow()) return;
-    const watchedItems = [
-      ...(Array.isArray(this.watchedItems) ? this.watchedItems : []),
-      ...(WatchedItemsStore.listForProfile(loadProfileId) || [])
-    ];
-    const continueWatching = [
-      ...(Array.isArray(this.continueWatchingDisplay) ? this.continueWatchingDisplay : []),
-      ...(WatchProgressStore.listForProfile(loadProfileId) || [])
-    ];
-    void loadNetflixSmartHomeRows({
-      profileId: loadProfileId,
-      continueWatching,
-      watchedItems,
-      existingCatalogRows: this.rows || []
-    })
-      .then((smartRows) => {
-        if (
-          !Array.isArray(smartRows) ||
-          !smartRows.length ||
-          !isHomeLoadGenerationCurrent({
-            token,
-            currentToken: this.homeLoadToken,
-            profileId: loadProfileId,
-            currentProfileId: ProfileManager.getActiveProfileId()
-          }) ||
-          Router.getCurrent() !== "home"
-        ) {
-          return;
-        }
-        const combinedByKey = new Map();
-        smartRows.forEach((row) => {
-          combinedByKey.set(row.homeCatalogKey, row);
-        });
-        (this.rows || []).forEach((row) => {
-          if (row?.rowKind !== "smart-home") {
-            combinedByKey.set(row.homeCatalogKey, row);
-          }
-        });
-        this.rows = this.sortAndFilterRows(Array.from(combinedByKey.values()), this.collections);
-        this.refreshHeroCandidates();
-        if (!this.heroItem) {
-          this.heroItem = this.pickInitialHero();
-        }
-        this.isInitialHomeLoading = false;
-        this.hasLoadedOnce = true;
-        this.requestBackgroundRender();
-      })
-      .catch((error) => {
-        console.warn("Smart home recommendations load failed", error);
-      });
-  },
-
   sortAndFilterRows(rows = [], collections = []) {
     const collectionRows = (Array.isArray(collections) ? collections : [])
       .map((collection) => buildCollectionHomeRow(collection))
       .filter((row) => Array.isArray(row?.result?.data?.items) && row.result.data.items.length);
-    const smartHomeRows = (Array.isArray(rows) ? rows : []).filter(
-      (row) => row?.rowKind === "smart-home"
-    );
     const catalogRows = (Array.isArray(rows) ? rows : []).filter(
-      (row) => row?.rowKind !== "collection" && row?.rowKind !== "smart-home"
+      (row) => row?.rowKind !== "collection"
     );
     const rowMap = new Map(
       [...catalogRows, ...collectionRows].map((row) => [row.homeCatalogKey, row])
@@ -10762,9 +10700,6 @@ export const HomeScreen = {
     const pinnedTopRows = collectionRows
       .filter((row) => row.pinToTop && !isRowDisabled(row))
       .map(applyCustomTitle);
-    const activeSmartHomeRows = smartHomeRows
-      .filter((row) => !isRowDisabled(row))
-      .map(applyCustomTitle);
     const pinnedKeys = new Set(pinnedTopRows.map((row) => row.homeCatalogKey));
     const orderedRows = orderedKeys
       .filter((key) => !pinnedKeys.has(key))
@@ -10772,7 +10707,7 @@ export const HomeScreen = {
       .filter(Boolean)
       .filter((row) => !isRowDisabled(row))
       .map(applyCustomTitle);
-    return [...pinnedTopRows, ...activeSmartHomeRows, ...orderedRows];
+    return [...pinnedTopRows, ...orderedRows];
   },
 
   retryPendingCatalogRows() {

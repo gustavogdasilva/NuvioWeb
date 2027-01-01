@@ -2,8 +2,63 @@ import { AuthManager } from "../../core/auth/authManager.js";
 import { LibrarySyncService } from "../../core/profile/librarySyncService.js";
 import { ProfileManager } from "../../core/profile/profileManager.js";
 import { StartupSyncService } from "../../core/profile/startupSyncService.js";
+import { SessionStore } from "../../core/storage/sessionStore.js";
+import { SupabaseApi } from "../../data/remote/supabase/supabaseApi.js";
 import { bindListReorderDrag, deferWhileReordering } from "./listReorderDrag.js";
 import { addonRepository } from "../../data/repository/addonRepository.js";
+
+function decodeSessionEmail() {
+  try {
+    const store = typeof SessionStore !== "undefined" ? SessionStore : null;
+    const token = String(store?.accessToken || "");
+    const [, payload] = token.split(".");
+    if (!payload || typeof atob !== "function") return "";
+    const normalized = payload.replace(/-/g, "+").replace(/_/g, "/");
+    const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "=");
+    const parsed = JSON.parse(atob(padded));
+    return String(parsed?.email || parsed?.user_metadata?.email || "").trim();
+  } catch {
+    return "";
+  }
+}
+
+function summarizeSyncOverview(overview) {
+  const source =
+    Array.isArray(overview) && overview.length === 1
+      ? overview[0]
+      : overview && typeof overview === "object" && !Array.isArray(overview)
+        ? overview
+        : null;
+  if (!source) return null;
+  const addons = source.addons && typeof source.addons === "object" ? source.addons : {};
+  const plugins = source.plugins && typeof source.plugins === "object" ? source.plugins : {};
+  const profiles = source.profiles && typeof source.profiles === "object" ? source.profiles : {};
+  const profileIds = Array.from(
+    new Set([...Object.keys(profiles), ...Object.keys(addons), ...Object.keys(plugins)])
+  )
+    .map((id) => Number(id))
+    .filter((id) => Number.isFinite(id) && id > 0)
+    .sort((left, right) => left - right);
+  const perProfile = profileIds.map((id) => {
+    const key = String(id);
+    const name = String(profiles[key]?.name || "").trim();
+    const addonCount = Number(addons[key] || 0) || 0;
+    const pluginCount = Number(plugins[key] || 0) || 0;
+    return {
+      profileId: id,
+      label: name ? `Perfil ${id} (${name})` : `Perfil ${id}`,
+      addons: addonCount,
+      plugins: pluginCount
+    };
+  });
+  const summaryParts = perProfile.map((entry) => `${entry.label}: ${entry.addons} addons`);
+  return {
+    perProfile,
+    summaryText: summaryParts.length
+      ? `Nuvem: ${summaryParts.join(" · ")}`
+      : "Nuvem: nenhum perfil/addon encontrado"
+  };
+}
 
 function escapeHtml(value) {
   return String(value ?? "")
@@ -95,7 +150,8 @@ export function createDesktopAddonManager({ requestRender, isActive } = {}) {
     refreshingUrl: "",
     removeTarget: null,
     statusMessage: "",
-    statusTone: ""
+    statusTone: "",
+    cloudOverviewText: ""
   };
 
   const rerender = async () => {
@@ -109,6 +165,81 @@ export function createDesktopAddonManager({ requestRender, isActive } = {}) {
   const setStatus = (message = "", tone = "") => {
     state.statusMessage = message;
     state.statusTone = tone;
+  };
+
+  const refreshCloudOverview = async () => {
+    const api = typeof SupabaseApi !== "undefined" ? SupabaseApi : null;
+    if (!AuthManager.isAuthenticated || !api?.rpc) {
+      state.cloudOverviewText = "";
+      return null;
+    }
+    try {
+      const overview = await api.rpc("get_sync_overview", {}, true);
+      const summary = summarizeSyncOverview(overview);
+      state.cloudOverviewText = summary?.summaryText || "";
+      return summary;
+    } catch {
+      return null;
+    }
+  };
+
+  const tryRecoverFromAlternateSources = async (activeProfileId) => {
+    const api = typeof SupabaseApi !== "undefined" ? SupabaseApi : null;
+    if (!AuthManager.isAuthenticated || !api) return [];
+    const numericProfileId = Math.max(1, Math.trunc(Number(activeProfileId) || 1));
+    const candidates = [
+      () => api.rpc?.("sync_pull_addons", { p_profile_id: numericProfileId }, true),
+      () =>
+        api.select?.(
+          "addons",
+          `profile_id=eq.${numericProfileId}&select=*&order=sort_order.asc`,
+          true
+        ),
+      async () => {
+        const ownerId = await AuthManager.getEffectiveUserId?.();
+        if (!ownerId) return [];
+        return api.select?.(
+          "tv_addons",
+          `owner_id=eq.${encodeURIComponent(ownerId)}&select=*&order=position.asc`,
+          true
+        );
+      }
+    ];
+    for (const reader of candidates) {
+      try {
+        const rows = await reader();
+        if (!Array.isArray(rows) || !rows.length) continue;
+        const entries = rows
+          .map((row) => ({
+            url: addonRepository.canonicalizeUrl(row?.url || row?.base_url || ""),
+            name:
+              row?.display_name ||
+              row?.displayName ||
+              row?.custom_name ||
+              row?.customName ||
+              row?.alias ||
+              row?.name ||
+              "",
+            enabled: row?.enabled !== false
+          }))
+          .filter((entry) => entry.url);
+        if (!entries.length) continue;
+        addonRepository.setAddonDisplayNameOverrides(
+          entries.map((entry) => ({ url: entry.url, name: entry.name })),
+          { replace: true }
+        );
+        addonRepository.setAddonEnabledStates(entries, { replace: true });
+        await addonRepository.setAddonOrder(
+          entries.map((entry) => entry.url),
+          { silent: true }
+        );
+        addonRepository.notifyAddonsChanged("remote-pull");
+        return entries;
+      } catch {
+        // Try next fallback source.
+      }
+    }
+    return [];
   };
 
   const requestAutosync = async () => {
@@ -141,6 +272,7 @@ export function createDesktopAddonManager({ requestRender, isActive } = {}) {
     }
     const librarySync = typeof LibrarySyncService !== "undefined" ? LibrarySyncService : null;
     const profileMgr = typeof ProfileManager !== "undefined" ? ProfileManager : null;
+    const activeProfileId = String(profileMgr?.getActiveProfileId?.() || "1");
     state.isSyncingFromCloud = true;
     setStatus("Sincronizando addons da sua conta…");
     await rerender();
@@ -151,8 +283,16 @@ export function createDesktopAddonManager({ requestRender, isActive } = {}) {
         : await StartupSyncService.requestSyncNow?.({ pushAfterPull: false });
       await addonRepository.reloadConfiguredAddons({ force: true, includeDisabled: true });
       state.addons = addonRepository.getConfiguredAddons({ includeDisabled: true });
+      if (!state.addons.length) {
+        const recovered = await tryRecoverFromAlternateSources(activeProfileId);
+        if (recovered.length) {
+          await addonRepository.reloadConfiguredAddons({ force: true, includeDisabled: true });
+          state.addons = addonRepository.getConfiguredAddons({ includeDisabled: true });
+        }
+      }
+      const overview = await refreshCloudOverview();
       const pullStatus = librarySync?.getLastPullStatus?.() || {};
-      if (pullStatus.state === "error") {
+      if (pullStatus.state === "error" && !state.addons.length) {
         setStatus(
           `Erro ao sincronizar addons da conta: ${pullStatus.error || "falha de conexão"}`,
           "error"
@@ -160,10 +300,23 @@ export function createDesktopAddonManager({ requestRender, isActive } = {}) {
       } else if (state.addons.length) {
         setStatus(`${state.addons.length} addon(s) sincronizado(s) da conta.`, "success");
       } else {
-        setStatus(
-          `Sincronização concluída (${pullResult?.result || "vazio"}): nenhum addon retornado para o perfil ${profileMgr?.getActiveProfileId?.() || "1"}.`,
-          "warning"
+        const otherWithAddons = (overview?.perProfile || []).filter(
+          (entry) => String(entry.profileId) !== activeProfileId && entry.addons > 0
         );
+        if (otherWithAddons.length) {
+          const where = otherWithAddons
+            .map((entry) => `${entry.label} (${entry.addons})`)
+            .join(", ");
+          setStatus(
+            `Perfil ${activeProfileId} está vazio na nuvem, mas há addons em: ${where}.`,
+            "warning"
+          );
+        } else {
+          setStatus(
+            `Sincronização concluída (${pullResult?.result || "vazio"}): nenhum addon salvo na nuvem para o perfil ${activeProfileId}.`,
+            "warning"
+          );
+        }
       }
     } catch (error) {
       console.warn("Desktop addon cloud pull failed", error);
@@ -194,6 +347,11 @@ export function createDesktopAddonManager({ requestRender, isActive } = {}) {
       }
       await addonRepository.reloadConfiguredAddons({ force: true, includeDisabled: true });
       state.addons = addonRepository.getConfiguredAddons({ includeDisabled: true });
+      if (AuthManager.isAuthenticated && !state.addons.length) {
+        await refreshCloudOverview();
+      } else {
+        state.cloudOverviewText = "";
+      }
     } catch (error) {
       console.warn("Desktop addon list load failed", error);
       state.addons = [];
@@ -456,11 +614,17 @@ export function createDesktopAddonManager({ requestRender, isActive } = {}) {
       const librarySync = typeof LibrarySyncService !== "undefined" ? LibrarySyncService : null;
       const activeProfileId = String(profileMgr?.getActiveProfileId?.() || "1");
       const lastPull = librarySync?.getLastPullStatus?.() || {};
+      const accountEmail = AuthManager.isAuthenticated ? decodeSessionEmail() : "";
+      const accountLabel = accountEmail ? `Conta: ${accountEmail}` : "Conta conectada";
       const syncMeta = AuthManager.isAuthenticated
         ? lastPull.state === "error"
-          ? `Conta conectada · Perfil ${activeProfileId} · Erro no sync: ${lastPull.error || "falha de rede"}`
-          : `Conta conectada · Perfil ${activeProfileId} · Último sync: ${lastPull.state || "idle"} (${Number(lastPull.count || 0)})`
+          ? `${accountLabel} · Perfil ${activeProfileId} · Erro no sync: ${lastPull.error || "falha de rede"}`
+          : `${accountLabel} · Perfil ${activeProfileId} · Último sync: ${lastPull.state || "idle"} (${Number(lastPull.count || 0)})`
         : `Sem login ativo · Perfil ${activeProfileId} (entre em Configurações → Conta para puxar seus addons)`;
+      const cloudOverviewMarkup =
+        AuthManager.isAuthenticated && state.cloudOverviewText
+          ? `<p style="margin-top:2px;font-size:12px;opacity:0.78;">${escapeHtml(state.cloudOverviewText)}</p>`
+          : "";
       return `
         <div class="desktop-addon-manager desktop-addon-manager-inline">
           <section class="desktop-addon-section" aria-labelledby="desktop-addon-installed-title">
@@ -469,6 +633,7 @@ export function createDesktopAddonManager({ requestRender, isActive } = {}) {
                 <h2 id="desktop-addon-installed-title">Installed Addons</h2>
                 <p>Manage the addons available to this profile.</p>
                 <p style="margin-top:4px;font-size:12px;opacity:0.78;">${escapeHtml(syncMeta)}</p>
+                ${cloudOverviewMarkup}
               </div>
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
                 <button class="desktop-addon-action" type="button" data-addon-sync-pull ${state.isSyncingFromCloud ? "disabled" : ""}>${state.isSyncingFromCloud ? "Sincronizando…" : "Sincronizar da conta"}</button>
