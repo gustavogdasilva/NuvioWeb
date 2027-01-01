@@ -30,6 +30,7 @@ export function createDesktopHomeCatalogManager({ requestRender } = {}) {
   const state = {
     isLoading: false,
     items: [],
+    addonOrderKeys: [],
     statusMessage: "",
     statusTone: ""
   };
@@ -60,6 +61,13 @@ export function createDesktopHomeCatalogManager({ requestRender } = {}) {
     const collectionsById = new Map(
       collections.map((collection) => [String(collection?.id || "").trim(), collection])
     );
+    state.addonOrderKeys = buildOrderedHomeCatalogItems(
+      addons,
+      collections,
+      [],
+      prefs.disabled,
+      prefs.customTitles
+    ).map((item) => item.key);
     state.items = buildOrderedHomeCatalogItems(
       addons,
       collections,
@@ -117,11 +125,73 @@ export function createDesktopHomeCatalogManager({ requestRender } = {}) {
     );
   };
 
+  const moveAddonGroupToTop = async (addonGroupKey) => {
+    const targetKey = String(addonGroupKey || "").trim();
+    if (!targetKey || !state.items.length) return;
+    const matching = [];
+    const rest = [];
+    for (const item of state.items) {
+      const groupKey = !item?.isCollection
+        ? String(item?.addonId || item?.addonName || "").trim()
+        : "";
+      if (groupKey && groupKey === targetKey) {
+        matching.push(item);
+      } else {
+        rest.push(item);
+      }
+    }
+    if (!matching.length) return;
+    state.items = [...matching, ...rest];
+    await rerender();
+    await saveOrder();
+  };
+
+  const orderByInstalledAddons = async () => {
+    if (!state.items.length || !state.addonOrderKeys.length) return;
+    const indexByKey = new Map(state.addonOrderKeys.map((key, index) => [key, index]));
+    state.items = [...state.items].sort((left, right) => {
+      const leftIdx = indexByKey.has(left.key) ? indexByKey.get(left.key) : Number.MAX_SAFE_INTEGER;
+      const rightIdx = indexByKey.has(right.key)
+        ? indexByKey.get(right.key)
+        : Number.MAX_SAFE_INTEGER;
+      return leftIdx - rightIdx;
+    });
+    await rerender();
+    await saveOrder();
+  };
+
+  const moveSingleItemToTop = async (fromIndex) => {
+    if (fromIndex <= 0 || fromIndex >= state.items.length) return;
+    const next = [...state.items];
+    const [moved] = next.splice(fromIndex, 1);
+    next.unshift(moved);
+    state.items = next;
+    await rerender();
+    await saveOrder();
+  };
+
   const toggleVisibility = async (item) => {
     if (!item?.disableKey) return;
     const syncResult = HomeCatalogStore.toggleDisabled(item.disableKey);
     await loadItems();
     await saveAndSync(() => syncResult);
+  };
+
+  const listAddonGroups = () => {
+    const groups = new Map();
+    for (const item of state.items) {
+      if (item?.isCollection) continue;
+      const key = String(item?.addonId || item?.addonName || "").trim();
+      const label = String(item?.addonName || item?.addonId || "").trim();
+      if (!key || !label) continue;
+      const existing = groups.get(key);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        groups.set(key, { key, label, count: 1 });
+      }
+    }
+    return Array.from(groups.values());
   };
 
   const renderItem = (item, index) => {
@@ -154,11 +224,14 @@ export function createDesktopHomeCatalogManager({ requestRender } = {}) {
           <h3>${escapeHtml(name)}</h3>
           <p>${escapeHtml(metadata)}</p>
         </div>
-        <label class="desktop-home-catalog-toggle">
-          <input type="checkbox" data-home-catalog-toggle="${index}" ${visible ? "checked" : ""} />
-          <span class="desktop-home-catalog-toggle-track" aria-hidden="true"><span></span></span>
-          <span class="desktop-home-catalog-toggle-label">Visible</span>
-        </label>
+        <div style="display:flex;align-items:center;gap:8px;">
+          ${index > 0 ? `<button class="desktop-addon-action" type="button" data-home-catalog-move-top="${index}" title="Subir para o topo" style="min-height:30px;padding:0 10px;font-size:12px;">↑ Topo</button>` : ""}
+          <label class="desktop-home-catalog-toggle">
+            <input type="checkbox" data-home-catalog-toggle="${index}" ${visible ? "checked" : ""} />
+            <span class="desktop-home-catalog-toggle-track" aria-hidden="true"><span></span></span>
+            <span class="desktop-home-catalog-toggle-label">Visible</span>
+          </label>
+        </div>
       </article>
     `;
   };
@@ -201,6 +274,21 @@ export function createDesktopHomeCatalogManager({ requestRender } = {}) {
 
     render() {
       const statusClass = state.statusTone ? ` is-${state.statusTone}` : "";
+      const addonGroups = listAddonGroups();
+      const quickActionsMarkup =
+        !state.isLoading && state.items.length > 1
+          ? `
+            <div style="display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 4px;">
+              <button class="desktop-addon-action" type="button" data-home-catalog-order-by-addons style="min-height:32px;padding:0 12px;font-size:12px;">Ordenar pela ordem dos Addons</button>
+              ${addonGroups
+                .map(
+                  (group) =>
+                    `<button class="desktop-addon-action" type="button" data-home-catalog-promote-addon="${escapeHtml(group.key)}" style="min-height:32px;padding:0 12px;font-size:12px;">↑ Subir ${escapeHtml(group.label)} (${group.count})</button>`
+                )
+                .join("")}
+            </div>
+          `
+          : "";
       const rows = state.isLoading
         ? '<p class="desktop-home-catalog-empty">Loading catalogs and collections…</p>'
         : state.items.length
@@ -218,6 +306,7 @@ export function createDesktopHomeCatalogManager({ requestRender } = {}) {
                 state.items.length === 1 ? "row" : "rows"
               }</span>
             </div>
+            ${quickActionsMarkup}
             ${state.statusMessage ? `<p class="desktop-home-catalog-status${statusClass}" role="status">${escapeHtml(state.statusMessage)}</p>` : ""}
             <div class="desktop-home-catalog-list">${rows}</div>
           </section>
@@ -226,6 +315,21 @@ export function createDesktopHomeCatalogManager({ requestRender } = {}) {
     },
 
     bind(container) {
+      container
+        .querySelector("[data-home-catalog-order-by-addons]")
+        ?.addEventListener("click", () => {
+          void orderByInstalledAddons();
+        });
+      container.querySelectorAll("[data-home-catalog-promote-addon]").forEach((node) => {
+        node.addEventListener("click", () => {
+          void moveAddonGroupToTop(node.dataset.homeCatalogPromoteAddon || "");
+        });
+      });
+      container.querySelectorAll("[data-home-catalog-move-top]").forEach((node) => {
+        node.addEventListener("click", () => {
+          void moveSingleItemToTop(Number(node.dataset.homeCatalogMoveTop || -1));
+        });
+      });
       container.querySelectorAll("[data-home-catalog-toggle]").forEach((node) => {
         node.addEventListener(
           "change",
