@@ -255,6 +255,33 @@ export const BrowserOfflineDownloadOptions = {
 
   showOfflineDownloadOptions(state) {
     this.offlineDownloadOptionsDialog?.destroy?.();
+    const isIos =
+      typeof this.canDownloadInIosVlc === "function" ? this.canDownloadInIosVlc() : false;
+    const buttons = [
+      {
+        label: state.onBack ? "Back" : "Cancel",
+        className: "season-download-secondary-action",
+        onAction: () => {
+          this.closeOfflineDownloadOptions();
+          state.onBack?.();
+        }
+      }
+    ];
+    if (isIos && typeof this.downloadStreamExternally === "function") {
+      buttons.push({
+        label: "Baixar no VLC",
+        className: "stream-download-primary-action",
+        onAction: () => {
+          this.closeOfflineDownloadOptions();
+          void this.downloadStreamExternally(state.stream, "vlc");
+        }
+      });
+    }
+    buttons.push({
+      label: isIos ? "Baixar no App" : "Download",
+      className: isIos ? "season-download-secondary-action" : "stream-download-primary-action",
+      onAction: () => void this.confirmOfflineDownloadOptions(state)
+    });
     this.offlineDownloadOptionsDialog = new NuvioDialog({
       title: "Download Options",
       widthVw: 38,
@@ -262,21 +289,7 @@ export const BrowserOfflineDownloadOptions = {
       closeLabel: state.closeLabel,
       actionsClassName: "stream-download-options-actions",
       content: () => this.renderOfflineDownloadOptionsContent(state),
-      buttons: [
-        {
-          label: state.onBack ? "Back" : "Cancel",
-          className: "season-download-secondary-action",
-          onAction: () => {
-            this.closeOfflineDownloadOptions();
-            state.onBack?.();
-          }
-        },
-        {
-          label: "Download",
-          className: "stream-download-primary-action",
-          onAction: () => void this.confirmOfflineDownloadOptions(state)
-        }
-      ],
+      buttons,
       onDismiss: () => this.closeOfflineDownloadOptions()
     });
     this.offlineDownloadOptionsDialog.mount(document.body);

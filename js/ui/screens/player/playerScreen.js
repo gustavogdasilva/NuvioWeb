@@ -92,7 +92,8 @@ import { pickNextUntriedSubtitleOption } from "../../../core/streams/easyModeSel
 import {
   pickBestSubtitleUrlForVlc,
   resolveDirectStreamUrlForVlc,
-  shouldAutoFallbackToVlcOnMobile
+  shouldAutoFallbackToVlcOnMobile,
+  waitForExternalSubtitleUrl
 } from "../../../core/player/mobileVlcFallback.js";
 import {
   normalizeSubtitleAppearance,
@@ -5492,11 +5493,62 @@ export const PlayerScreen = {
     return true;
   },
 
+  ensureSubtitlesLoadedForExternalPlayer() {
+    if (Array.isArray(this.subtitles) && this.subtitles.length > 0 && !this.subtitleLoading) {
+      return Promise.resolve(this.subtitles);
+    }
+    if (this._subtitleLoadPromise) {
+      return this._subtitleLoadPromise;
+    }
+    if (typeof this.loadSubtitles === "function") {
+      return Promise.resolve(this.loadSubtitles()).catch(() => []);
+    }
+    return Promise.resolve([]);
+  },
+
+  async resolveExternalPlayerSubtitleUrl({
+    candidate = null,
+    explicitIntent = null,
+    timeoutMs = 3500
+  } = {}) {
+    const resolvedCandidate = candidate || this.getCurrentStreamCandidate?.() || null;
+    const streamDescriptor = buildStreamPolicyDescriptor(
+      resolvedCandidate,
+      [this.params?.streamTitle, this.params?.streamSubtitle, this.params?.filename]
+        .filter(Boolean)
+        .join(" ")
+    );
+    return waitForExternalSubtitleUrl({
+      getSubtitles: () => this.subtitles,
+      existingSubtitles: this.subtitles,
+      selectedAddonSubtitleId: this.selectedAddonSubtitleId,
+      addonSubtitleSelectionId,
+      streamDescriptor,
+      explicitIntent: explicitIntent ?? this.params?.easyModeIntent ?? null,
+      waitForPendingLoad: () => this.ensureSubtitlesLoadedForExternalPlayer(),
+      timeoutMs
+    });
+  },
+
   async launchExternalPlayer(player) {
     const mountToken = this.playerMountToken;
     const generation = this._candidatePlaybackGeneration;
     const context = this.getExternalPlayerContext();
     if (!context) return false;
+    let subtitleUrl = context.subtitleUrl || "";
+    if (!subtitleUrl && ["vlc", "lenna", "infuse"].includes(String(player || "").toLowerCase())) {
+      subtitleUrl = await this.resolveExternalPlayerSubtitleUrl({
+        candidate: this.getCurrentStreamCandidate?.() || null,
+        explicitIntent: this.params?.easyModeIntent || null
+      });
+      if (
+        !this.isActiveMountToken(mountToken) ||
+        this.playerBackNavigationInProgress ||
+        this._candidatePlaybackGeneration !== generation
+      ) {
+        return false;
+      }
+    }
     const settings = PlayerSettingsStore.get();
     const progressMode = settings.externalPlayerProgress === "manual" ? "manual" : "automatic";
     const returnMethod = settings.externalReturnMethod;
@@ -5511,7 +5563,8 @@ export const PlayerScreen = {
         ...(PlayerController.createProgressContext?.() || {}),
         offlinePlayback: PlayerController.currentPlaybackIsOffline === true
       },
-      ...context
+      ...context,
+      subtitleUrl
     });
     if (!prepared?.launch?.href) {
       return false;
@@ -5560,13 +5613,15 @@ export const PlayerScreen = {
       subtitles: this.subtitles,
       selectedAddonSubtitleId: this.selectedAddonSubtitleId,
       addonSubtitleSelectionId,
-      streamDescriptor
+      streamDescriptor,
+      explicitIntent: this.params?.easyModeIntent || null
     });
     const uiState = this.getPlayerUiState?.() || {};
     return {
       platform,
       mediaUrl,
       subtitleUrl,
+      candidate,
       title: uiState.currentEpisodeTitle || uiState.title || this.params?.playerTitle || ""
     };
   },
@@ -5581,12 +5636,23 @@ export const PlayerScreen = {
     overrideUrl = "",
     overrideCandidate = null
   } = {}) {
+    const mountToken = this.playerMountToken;
     const context = this.getMobileVlcFallbackContext({ overrideUrl, overrideCandidate });
     if (!context) return false;
     if (automatic) {
       this._mobileVlcFallbackUrls ||= new Set();
       if (this._mobileVlcFallbackUrls.has(context.mediaUrl)) return false;
       this._mobileVlcFallbackUrls.add(context.mediaUrl);
+    }
+    let subtitleUrl = context.subtitleUrl || "";
+    if (!subtitleUrl) {
+      subtitleUrl = await this.resolveExternalPlayerSubtitleUrl({
+        candidate: context.candidate,
+        explicitIntent: this.params?.easyModeIntent || null
+      });
+      if (!this.isActiveMountToken(mountToken) || this.playerBackNavigationInProgress) {
+        return false;
+      }
     }
     const settings = PlayerSettingsStore.get();
     const progressMode = settings.externalPlayerProgress === "manual" ? "manual" : "automatic";
@@ -5596,7 +5662,7 @@ export const PlayerScreen = {
       platform: context.platform,
       mediaUrl: context.mediaUrl,
       title: context.title,
-      subtitleUrl: context.subtitleUrl,
+      subtitleUrl,
       progressMode,
       returnMethod,
       resumePositionSeconds: this.getExternalPlayerResumeSeconds?.() || 0,
@@ -22309,96 +22375,108 @@ ${!Environment.isBrowser() ? `<button type="button" class="player-episode-stream
     this.subtitleLoadToken = requestToken;
     this.subtitleLoading = true;
 
-    const sidecarSubtitles = this.collectStreamSidecarSubtitles();
-    const subtitleLookup = await this.resolveSubtitleLookupHash(this.buildSubtitleLookupContext());
-    try {
-      const offlineSubtitles = await this.loadOfflineSubtitleTracks().catch(() => []);
-      if (requestToken !== this.subtitleLoadToken) return;
-      this.subtitles = this.mergeSubtitleCandidates(offlineSubtitles, sidecarSubtitles);
-      this.refreshTrackDialogs();
-
-      let repositorySubtitles = [];
-
+    const loadTask = (async () => {
+      const sidecarSubtitles = this.collectStreamSidecarSubtitles();
+      const subtitleLookup = await this.resolveSubtitleLookupHash(
+        this.buildSubtitleLookupContext()
+      );
       try {
-        if (subtitleLookup.id && subtitleLookup.type) {
-          repositorySubtitles = await subtitleRepository.getSubtitles(
-            subtitleLookup.type,
-            subtitleLookup.id,
-            subtitleLookup.videoId || null,
-            {
-              season: subtitleLookup.season,
-              episode: subtitleLookup.episode,
-              title: subtitleLookup.title,
-              year: subtitleLookup.year,
-              videoHash: subtitleLookup.videoHash || null,
-              videoSize: subtitleLookup.videoSize || null,
-              filename: subtitleLookup.filename || null
-            }
-          );
-        }
-      } catch (error) {
-        console.error("Subtitle fetch failed", error);
-      }
-
-      if (requestToken !== this.subtitleLoadToken) {
-        return;
-      }
-
-      const subtitleSettings = PlayerSettingsStore.get();
-      const preferredOnly =
-        subtitleSettings.addonSubtitleStartupMode === "PREFERRED_ONLY" ||
-        (subtitleSettings.addonSubtitleStartupMode === "ALL_SUBTITLES" &&
-          subtitleSettings.subtitleStyle?.showOnlyPreferredLanguages);
-      if (preferredOnly) {
-        const preferredTargets = new Set(this.getStartupPreferredSubtitleLanguageTargets());
-        repositorySubtitles = repositorySubtitles.filter((entry) => {
-          const language = normalizeSubtitleLanguageKey(
-            entry?.lang || entry?.language || entry?.languageCode || ""
-          );
-          return Array.from(preferredTargets).some((target) => {
-            if (language === target) return true;
-            if (target === "pt" || target === "es") return false;
-            return language.startsWith(`${target}-`);
-          });
-        });
-      }
-
-      this.remoteSubtitleCandidates = this.mergeSubtitleCandidates(
-        sidecarSubtitles,
-        repositorySubtitles
-      );
-      this.subtitles = this.mergeSubtitleCandidates(
-        offlineSubtitles,
-        this.remoteSubtitleCandidates
-      );
-      if (this.subtitleDialogVisible && this.subtitleDialogTab === "builtIn") {
-        const builtInBoundary = this.resolveBuiltInSubtitleBoundary(this.getTextTracks());
-        const hasUsableBuiltIns = Environment.isBrowser()
-          ? this.getSubtitleEntries("builtIn").some(
-              (entry) => !entry?.disabled && entry?.id !== "subtitle-off"
-            )
-          : builtInBoundary > 0;
-        if (!hasUsableBuiltIns && this.subtitles.length > 0) {
-          this.subtitleDialogTab = "addons";
-          this.subtitleDialogIndex = 0;
-        }
-      }
-      this.refreshTrackDialogs();
-    } catch (error) {
-      if (requestToken !== this.subtitleLoadToken) return;
-      console.error("Subtitle attach failed", error);
-      this.remoteSubtitleCandidates = this.mergeSubtitleCandidates(sidecarSubtitles, []);
-      this.subtitles = this.mergeSubtitleCandidates(
-        this.offlineSubtitleTracks,
-        this.remoteSubtitleCandidates
-      );
-      this.refreshTrackDialogs();
-    } finally {
-      if (requestToken === this.subtitleLoadToken) {
-        this.subtitleLoading = false;
+        const offlineSubtitles = await this.loadOfflineSubtitleTracks().catch(() => []);
+        if (requestToken !== this.subtitleLoadToken) return [];
+        this.subtitles = this.mergeSubtitleCandidates(offlineSubtitles, sidecarSubtitles);
         this.refreshTrackDialogs();
+
+        let repositorySubtitles = [];
+
+        try {
+          if (subtitleLookup.id && subtitleLookup.type) {
+            repositorySubtitles = await subtitleRepository.getSubtitles(
+              subtitleLookup.type,
+              subtitleLookup.id,
+              subtitleLookup.videoId || null,
+              {
+                season: subtitleLookup.season,
+                episode: subtitleLookup.episode,
+                title: subtitleLookup.title,
+                year: subtitleLookup.year,
+                videoHash: subtitleLookup.videoHash || null,
+                videoSize: subtitleLookup.videoSize || null,
+                filename: subtitleLookup.filename || null
+              }
+            );
+          }
+        } catch (error) {
+          console.error("Subtitle fetch failed", error);
+        }
+
+        if (requestToken !== this.subtitleLoadToken) {
+          return [];
+        }
+
+        const subtitleSettings = PlayerSettingsStore.get();
+        const preferredOnly =
+          subtitleSettings.addonSubtitleStartupMode === "PREFERRED_ONLY" ||
+          (subtitleSettings.addonSubtitleStartupMode === "ALL_SUBTITLES" &&
+            subtitleSettings.subtitleStyle?.showOnlyPreferredLanguages);
+        if (preferredOnly) {
+          const preferredTargets = new Set(this.getStartupPreferredSubtitleLanguageTargets());
+          repositorySubtitles = repositorySubtitles.filter((entry) => {
+            const language = normalizeSubtitleLanguageKey(
+              entry?.lang || entry?.language || entry?.languageCode || ""
+            );
+            return Array.from(preferredTargets).some((target) => {
+              if (language === target) return true;
+              if (target === "pt" || target === "es") return false;
+              return language.startsWith(`${target}-`);
+            });
+          });
+        }
+
+        this.remoteSubtitleCandidates = this.mergeSubtitleCandidates(
+          sidecarSubtitles,
+          repositorySubtitles
+        );
+        this.subtitles = this.mergeSubtitleCandidates(
+          offlineSubtitles,
+          this.remoteSubtitleCandidates
+        );
+        if (this.subtitleDialogVisible && this.subtitleDialogTab === "builtIn") {
+          const builtInBoundary = this.resolveBuiltInSubtitleBoundary(this.getTextTracks());
+          const hasUsableBuiltIns = Environment.isBrowser()
+            ? this.getSubtitleEntries("builtIn").some(
+                (entry) => !entry?.disabled && entry?.id !== "subtitle-off"
+              )
+            : builtInBoundary > 0;
+          if (!hasUsableBuiltIns && this.subtitles.length > 0) {
+            this.subtitleDialogTab = "addons";
+            this.subtitleDialogIndex = 0;
+          }
+        }
+        this.refreshTrackDialogs();
+        return this.subtitles;
+      } catch (error) {
+        if (requestToken !== this.subtitleLoadToken) return [];
+        console.error("Subtitle attach failed", error);
+        this.remoteSubtitleCandidates = this.mergeSubtitleCandidates(sidecarSubtitles, []);
+        this.subtitles = this.mergeSubtitleCandidates(
+          this.offlineSubtitleTracks,
+          this.remoteSubtitleCandidates
+        );
+        this.refreshTrackDialogs();
+        return this.subtitles;
+      } finally {
+        if (requestToken === this.subtitleLoadToken) {
+          this.subtitleLoading = false;
+          if (this._subtitleLoadPromise === loadTask) {
+            this._subtitleLoadPromise = null;
+          }
+          this.refreshTrackDialogs();
+        }
       }
-    }
+    })();
+
+    this._subtitleLoadPromise = loadTask;
+    return loadTask;
   },
 
   attachExternalSubtitles() {

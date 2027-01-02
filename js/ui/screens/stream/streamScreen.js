@@ -115,12 +115,16 @@ import { openDesktopContextMenu } from "../../components/desktopContextMenu.js";
 import { openTouchActionSheet } from "../../components/touchActionSheet.js";
 import { reconcileStreamList } from "./streamListUpdate.js";
 import {
+  buildIosVlcDownloadUrl,
   getBrowserExternalPlayerOptions,
   getBrowserExternalPlayerPlatform,
   launchBrowserExternalPlayer,
   normalizeBrowserExternalPlayer,
   prepareBrowserExternalPlaybackLaunch
 } from "../../components/browserExternalPlayer.js";
+import { subtitleRepository } from "../../../data/repository/subtitleRepository.js";
+import { buildStreamPolicyDescriptor } from "../../../core/player/ptBrSubtitlePolicy.js";
+import { waitForExternalSubtitleUrl } from "../../../core/player/mobileVlcFallback.js";
 import { clearExternalPlaybackHandoff } from "../../components/browserExternalPlaybackHandoff.js";
 import { resolveExternalHandoffMediaUrl } from "../../components/externalHandoffMediaUrl.js";
 import { resolveExternalResumeSeconds } from "../../components/externalPlayerResume.js";
@@ -2474,6 +2478,7 @@ export const StreamScreen = {
       };
     }
     if (["paused", "interrupted", "failed"].includes(status)) {
+      const errorDetail = String(download?.error || "").trim();
       return {
         status,
         tone: "paused",
@@ -2483,7 +2488,7 @@ export const StreamScreen = {
             ? "Paused"
             : status === "interrupted"
               ? "Interrupted · resume to continue"
-              : "Download failed · retry to start again",
+              : errorDetail || "Download failed · retry to start again",
         percent: null
       };
     }
@@ -2600,7 +2605,12 @@ export const StreamScreen = {
       return `${line}<div class="stream-route-offline-actions">${button("cancel", "×", "Cancel", "secondary")}</div>`;
     }
     if (["paused", "interrupted", "failed"].includes(status)) {
-      return `${line}<div class="stream-route-offline-actions">${button("resume", "▶", status === "failed" ? "Retry" : "Resume", "download")}${button("cancel", "×", "Delete", "secondary")}</div>`;
+      const isIos = this.canDownloadInIosVlc();
+      const fallbackButtons =
+        status === "failed"
+          ? `${isIos ? button("downloadInVlc", "↓", "Baixar no VLC", "download") : ""}${button("downloadDirectLink", "↗", "Baixar arquivo", "secondary")}`
+          : "";
+      return `${line}<div class="stream-route-offline-actions">${fallbackButtons}${button("resume", "▶", status === "failed" ? "Retry" : "Resume", status === "failed" && isIos ? "secondary" : "download")}${button("cancel", "×", "Delete", "secondary")}</div>`;
     }
     if (!canQueueBrowserOfflineDownload(context)) return "";
     return `<div class="stream-route-offline-actions">${button("download", status === "failed" ? "↻" : "↓", status === "failed" ? "Retry Download" : "Download", "download")}</div>`;
@@ -3670,6 +3680,58 @@ export const StreamScreen = {
     }
   },
 
+  canDownloadInIosVlc() {
+    return Environment.isBrowser() && getBrowserExternalPlayerPlatform() === "ios";
+  },
+
+  async downloadStreamExternally(stream, mode = "vlc") {
+    if (!stream || !Environment.isBrowser()) return false;
+    const mediaUrl = await resolveExternalHandoffMediaUrl(stream, {
+      season: this.params?.season == null ? null : Number(this.params.season),
+      episode: this.params?.episode == null ? null : Number(this.params.episode),
+      onNetworkResolve: () => {
+        this.showStreamToast("Preparando link de download...");
+      }
+    });
+    if (!mediaUrl) {
+      this.showStreamToast("Não foi possível obter o link direto desta fonte.");
+      return false;
+    }
+    const rawFilename =
+      stream?.filename ||
+      stream?.behaviorHints?.filename ||
+      stream?.raw?.behaviorHints?.filename ||
+      this.params?.episodeTitle ||
+      this.params?.itemTitle ||
+      "video";
+    const filename = String(rawFilename)
+      .trim()
+      .replace(/[\\/:*?"<>|]+/g, "_");
+    if (mode === "vlc") {
+      const href = buildIosVlcDownloadUrl({ mediaUrl, filename });
+      if (!href) {
+        this.showStreamToast("Link incompatível com o VLC.");
+        return false;
+      }
+      this.showStreamToast("Abrindo download no VLC...");
+      return launchBrowserExternalPlayer({ href });
+    }
+    try {
+      const link = document.createElement("a");
+      link.href = mediaUrl;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      if (filename) link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      this.showStreamToast("Download iniciado no navegador.");
+      return true;
+    } catch (_) {
+      return launchBrowserExternalPlayer({ href: mediaUrl });
+    }
+  },
+
   async handleOfflineDownloadAction(action, streamId) {
     if (action === "sendOfflineSubtitle") {
       return this.sendOfflineSubtitleForDownload(streamId);
@@ -3683,6 +3745,8 @@ export const StreamScreen = {
     if (action === "deleteOfflineCopy") return deleteBrowserOfflineDownload(streamId);
     const stream = this.streams.find((entry) => entry.id === streamId);
     if (!stream) return;
+    if (action === "downloadInVlc") return this.downloadStreamExternally(stream, "vlc");
+    if (action === "downloadDirectLink") return this.downloadStreamExternally(stream, "direct");
     const downloadId = this.getOfflineDownloadId(stream);
     if (action === "download") return this.startOfflineDownload(streamId);
     if (action === "resume")
@@ -3701,21 +3765,54 @@ export const StreamScreen = {
     // provider for a link. Desktop offers no external player at all, and a
     // stored choice from a phone outlives the device it was made on.
     if (player === "disabled" || !getBrowserExternalPlayerOptions().includes(player)) return false;
-    const mediaUrl = await resolveExternalHandoffMediaUrl(selected, {
-      season: this.params?.season == null ? null : Number(this.params.season),
-      episode: this.params?.episode == null ? null : Number(this.params.episode),
-      onNetworkResolve: () => {
-        if (isCurrent()) this.showStreamToast("Preparing stream...");
-      }
-    });
-    if (!mediaUrl || !isCurrent()) return false;
     const itemType = normalizeType(this.params?.itemType);
+    const supportsExternalSub = ["vlc", "lenna", "infuse"].includes(player);
+    const streamDescriptor = buildStreamPolicyDescriptor(selected);
+    const filename =
+      selected?.filename ||
+      selected?.behaviorHints?.filename ||
+      selected?.raw?.behaviorHints?.filename ||
+      null;
+    const subtitlePromise =
+      supportsExternalSub && this.params?.itemId
+        ? waitForExternalSubtitleUrl({
+            existingSubtitles: Array.isArray(selected?.subtitles) ? selected.subtitles : [],
+            streamDescriptor,
+            explicitIntent: context.easyModeIntent || null,
+            fetchSubtitles: () =>
+              subtitleRepository.getSubtitles(
+                itemType || "movie",
+                this.params.itemId,
+                this.params?.videoId || null,
+                {
+                  season: this.params?.season == null ? null : Number(this.params.season),
+                  episode: this.params?.episode == null ? null : Number(this.params.episode),
+                  title: this.params?.itemTitle || this.params?.playerTitle || null,
+                  year: this.params?.year || null,
+                  filename
+                }
+              ),
+            timeoutMs: 3500
+          }).catch(() => "")
+        : Promise.resolve("");
+
+    const [mediaUrl, subtitleUrl] = await Promise.all([
+      resolveExternalHandoffMediaUrl(selected, {
+        season: this.params?.season == null ? null : Number(this.params.season),
+        episode: this.params?.episode == null ? null : Number(this.params.episode),
+        onNetworkResolve: () => {
+          if (isCurrent()) this.showStreamToast("Preparando stream e legenda...");
+        }
+      }),
+      subtitlePromise
+    ]);
+    if (!mediaUrl || !isCurrent()) return false;
     const prepared = prepareBrowserExternalPlaybackLaunch({
       player,
       platform: getBrowserExternalPlayerPlatform(),
       mediaUrl,
       title: this.params?.episodeTitle || this.params?.itemTitle || this.params?.playerTitle || "",
-      subtitleUrl: "",
+      subtitleUrl: subtitleUrl || "",
       resumePositionSeconds: resolveExternalResumeSeconds({
         positionMs: context.resumePositionMs,
         progressPercent: context.resumeProgressPercent,
@@ -3991,7 +4088,8 @@ export const StreamScreen = {
           resumePositionMs,
           resumeProgressPercent,
           resumeDurationMs,
-          playerOverride
+          playerOverride,
+          easyModeIntent
         });
       } catch (error) {
         if (!externalRequested) throw error;

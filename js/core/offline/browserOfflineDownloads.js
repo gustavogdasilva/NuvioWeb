@@ -1619,6 +1619,9 @@ export async function startBrowserOfflineDownload(input = {}) {
       const fileHandle = await directory.getFileHandle(metadata.fileName, { create: true });
       const prefixSkipTarget = resumePlan.prefixBytes || 0;
       const initialFileSize = offset;
+      if (typeof fileHandle?.createWritable !== "function") {
+        throw new Error("OPFS createWritable is unavailable in this browser.");
+      }
       writable = await fileHandle.createWritable({ keepExistingData: offset > 0 });
       if (offset > 0) {
         await writable.seek(offset);
@@ -1702,6 +1705,23 @@ export async function startBrowserOfflineDownload(input = {}) {
         await removeMetadata(downloadId).catch(() => {});
         return { status: "cancelled", downloadId };
       }
+      const rawMessage = String(error?.message || "");
+      let failureReason = "Falha no download · tente novamente ou use Baixar no VLC";
+      if (/createWritable/i.test(rawMessage)) {
+        failureReason =
+          "Safari/iOS bloqueia salvar no navegador · use Baixar no VLC ou Baixar arquivo";
+      } else if (
+        error?.name === "TypeError" ||
+        /load failed|failed to fetch|networkerror|cors/i.test(rawMessage)
+      ) {
+        failureReason =
+          "Servidor bloqueou download no navegador (CORS) · use Baixar no VLC ou Baixar arquivo";
+      } else if (error?.name === "QuotaExceededError" || /quota/i.test(rawMessage)) {
+        failureReason = "Espaço insuficiente no navegador · use Baixar no VLC ou Baixar arquivo";
+      } else if (/Download request failed \((\d+)\)/i.test(rawMessage)) {
+        const statusCode = rawMessage.match(/Download request failed \((\d+)\)/i)?.[1] || "";
+        failureReason = `Servidor recusou o download (HTTP ${statusCode}) · tente Baixar no VLC`;
+      }
       const failed = {
         ...metadata,
         status: "failed",
@@ -1711,7 +1731,7 @@ export async function startBrowserOfflineDownload(input = {}) {
         downloadedBytes: await getOpfsFileSize(metadata.fileName).catch(
           () => metadata.downloadedBytes || 0
         ),
-        error: "Download failed"
+        error: failureReason
       };
       await writeDownload(failed).catch(() => {});
       throw error;

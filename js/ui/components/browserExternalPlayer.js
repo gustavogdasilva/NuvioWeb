@@ -134,6 +134,14 @@ export function buildIosVlcLaunchUrl({ mediaUrl, subtitleUrl = "" } = {}) {
   return `vlc-x-callback://x-callback-url/stream?${query.toString()}`;
 }
 
+export function buildIosVlcDownloadUrl({ mediaUrl, filename = "" } = {}) {
+  if (!isTransferableExternalMediaUrl(mediaUrl)) return "";
+  const query = new URLSearchParams({ url: String(mediaUrl) });
+  const cleanName = String(filename || "").trim();
+  if (cleanName) query.set("filename", cleanName);
+  return `vlc-x-callback://x-callback-url/download?${query.toString()}`;
+}
+
 function buildIosVlcReturnLaunchUrl({ mediaUrl, subtitleUrl = "", externalReturnToken, externalReturnOrigin, externalReturnMethod = "" } = {}) {
   const href = buildIosVlcLaunchUrl({ mediaUrl, subtitleUrl });
   if (!href) return "";

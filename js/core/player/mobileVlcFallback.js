@@ -1,5 +1,5 @@
 import { isTransferableExternalMediaUrl } from "../../ui/components/browserExternalPlayer.js";
-import { classifyStreamDubSubIntent } from "./ptBrSubtitlePolicy.js";
+import { resolveStreamAudioIntent } from "./ptBrSubtitlePolicy.js";
 
 function unwrapRelayMediaUrl(rawUrl = "") {
   const value = String(rawUrl || "").trim();
@@ -41,20 +41,28 @@ export function resolveDirectStreamUrlForVlc({
 }
 
 function isPortugueseSubtitleEntry(subtitle = {}) {
-  const lang = String(subtitle?.lang || subtitle?.language || subtitle?.languageKey || "")
+  const lang = String(
+    subtitle?.lang || subtitle?.language || subtitle?.languageKey || subtitle?.languageCode || ""
+  )
     .trim()
     .toLowerCase();
-  const label = String(subtitle?.label || subtitle?.title || subtitle?.name || "")
+  const label = String(
+    subtitle?.label || subtitle?.title || subtitle?.name || subtitle?.releaseName || ""
+  )
     .trim()
     .toLowerCase();
+  const forcedPenalty = /forced|for[cç]ad/i.test(label) ? -1 : 0;
   if (lang === "pt-br" || lang === "pt_br" || lang === "ptbr" || lang === "pob" || lang === "pb") {
-    return 2;
+    return 4 + forcedPenalty;
   }
-  if (lang === "pt" || lang === "por" || lang.startsWith("pt-")) {
-    return 1;
+  if (/brazil|brasil|brasileiro|pt[\s._-]*br/.test(label)) {
+    return 4 + forcedPenalty;
   }
-  if (/brazil|brasil|brasileiro|pt[\s._-]*br|portugu/.test(label)) {
-    return 2;
+  if (lang === "pt" || lang === "por" || lang.startsWith("pt-") || lang.startsWith("pt_")) {
+    return 2 + forcedPenalty;
+  }
+  if (/portugu/.test(label)) {
+    return 2 + forcedPenalty;
   }
   return 0;
 }
@@ -63,7 +71,8 @@ export function pickBestSubtitleUrlForVlc({
   subtitles = [],
   selectedAddonSubtitleId = "",
   addonSubtitleSelectionId = null,
-  streamDescriptor = ""
+  streamDescriptor = "",
+  explicitIntent = null
 } = {}) {
   const list = Array.isArray(subtitles) ? subtitles : [];
   if (selectedAddonSubtitleId && typeof addonSubtitleSelectionId === "function") {
@@ -75,8 +84,9 @@ export function pickBestSubtitleUrlForVlc({
     }
   }
 
-  // Respect dublado rule: do not attach external subtitles if stream is dublado.
-  if (classifyStreamDubSubIntent(streamDescriptor) === "dublado") {
+  // Respect dublado rule: do not attach external subtitles when intent is dublado.
+  // Explicit "legendado" from Easy Mode overrides Dual Audio stream labels.
+  if (resolveStreamAudioIntent({ explicitIntent, streamDescriptor }) === "dublado") {
     return "";
   }
 
@@ -91,6 +101,93 @@ export function pickBestSubtitleUrlForVlc({
     }
   }
   return bestUrl;
+}
+
+function raceWithTimeout(promise, timeoutMs) {
+  const limit = Math.max(0, Number(timeoutMs) || 0);
+  if (!limit) return Promise.resolve(promise);
+  return new Promise((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve(null);
+      }
+    }, limit);
+    Promise.resolve(promise)
+      .then((value) => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(value);
+        }
+      })
+      .catch(() => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(null);
+        }
+      });
+  });
+}
+
+export async function waitForExternalSubtitleUrl({
+  getSubtitles = null,
+  existingSubtitles = [],
+  selectedAddonSubtitleId = "",
+  addonSubtitleSelectionId = null,
+  streamDescriptor = "",
+  explicitIntent = null,
+  waitForPendingLoad = null,
+  fetchSubtitles = null,
+  timeoutMs = 3500
+} = {}) {
+  const readCurrentList = () => {
+    const fromGetter = typeof getSubtitles === "function" ? getSubtitles() : null;
+    if (Array.isArray(fromGetter) && fromGetter.length > 0) return fromGetter;
+    return Array.isArray(existingSubtitles) ? existingSubtitles : [];
+  };
+
+  const immediate = pickBestSubtitleUrlForVlc({
+    subtitles: readCurrentList(),
+    selectedAddonSubtitleId,
+    addonSubtitleSelectionId,
+    streamDescriptor,
+    explicitIntent
+  });
+  if (immediate) return immediate;
+
+  if (resolveStreamAudioIntent({ explicitIntent, streamDescriptor }) === "dublado") {
+    return "";
+  }
+
+  if (typeof waitForPendingLoad === "function") {
+    await raceWithTimeout(waitForPendingLoad(), timeoutMs);
+    const afterWait = pickBestSubtitleUrlForVlc({
+      subtitles: readCurrentList(),
+      selectedAddonSubtitleId,
+      addonSubtitleSelectionId,
+      streamDescriptor,
+      explicitIntent
+    });
+    if (afterWait) return afterWait;
+  }
+
+  if (typeof fetchSubtitles === "function") {
+    const fetched = await raceWithTimeout(fetchSubtitles(), timeoutMs);
+    if (Array.isArray(fetched) && fetched.length > 0) {
+      return pickBestSubtitleUrlForVlc({
+        subtitles: fetched,
+        selectedAddonSubtitleId,
+        addonSubtitleSelectionId,
+        streamDescriptor,
+        explicitIntent
+      });
+    }
+  }
+
+  return "";
 }
 
 export function shouldAutoFallbackToVlcOnMobile({

@@ -16730,7 +16730,8 @@ html:not([data-nav-placement="top"])
 
   .desktop-browser #player :is(#episodeSidePanel, #playerSourcesPanel) .stream-route-card-action > .stream-route-offline-actions,
 .desktop-browser :is(#stream, :where(#quickSetup .quick-setup-stream-preview), .settings-source-live-preview) .stream-route-card-action > .stream-route-offline-actions {
-    flex: 0 0 auto;
+    flex: 0 1 auto;
+    max-width: 100%;
     margin: 0 0 0 auto;
   }
 
