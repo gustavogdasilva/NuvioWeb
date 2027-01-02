@@ -124,7 +124,10 @@ import {
 } from "../../components/browserExternalPlayer.js";
 import { subtitleRepository } from "../../../data/repository/subtitleRepository.js";
 import { buildStreamPolicyDescriptor } from "../../../core/player/ptBrSubtitlePolicy.js";
-import { waitForExternalSubtitleUrl } from "../../../core/player/mobileVlcFallback.js";
+import {
+  formatExternalDownloadFilename,
+  waitForExternalSubtitleUrl
+} from "../../../core/player/mobileVlcFallback.js";
 import { clearExternalPlaybackHandoff } from "../../components/browserExternalPlaybackHandoff.js";
 import { resolveExternalHandoffMediaUrl } from "../../components/externalHandoffMediaUrl.js";
 import { resolveExternalResumeSeconds } from "../../components/externalPlayerResume.js";
@@ -3701,12 +3704,18 @@ export const StreamScreen = {
       stream?.filename ||
       stream?.behaviorHints?.filename ||
       stream?.raw?.behaviorHints?.filename ||
-      this.params?.episodeTitle ||
-      this.params?.itemTitle ||
-      "video";
-    const filename = String(rawFilename)
-      .trim()
-      .replace(/[\\/:*?"<>|]+/g, "_");
+      "";
+    const filename = formatExternalDownloadFilename({
+      itemType: this.params?.itemType || "",
+      itemTitle: this.params?.itemTitle || this.params?.playerTitle || "",
+      episodeTitle: this.params?.episodeTitle || "",
+      year: this.params?.year || this.params?.releaseYear || this.params?.releaseInfo || "",
+      season: this.params?.season == null ? null : Number(this.params.season),
+      episode: this.params?.episode == null ? null : Number(this.params.episode),
+      rawFilename,
+      mediaUrl,
+      mimeType: stream?.mimeType || stream?.raw?.mimeType || ""
+    });
     if (mode === "vlc") {
       const href = buildIosVlcDownloadUrl({ mediaUrl, filename });
       if (!href) {

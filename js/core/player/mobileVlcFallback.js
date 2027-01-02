@@ -190,6 +190,94 @@ export async function waitForExternalSubtitleUrl({
   return "";
 }
 
+function sanitizeFilenameSegment(value = "") {
+  return String(value || "")
+    .replace(/[\\/:*?"<>|]+/g, " ")
+    .replace(/\s+/g, " ")
+    .replace(/^\.+|\.+$/g, "")
+    .trim();
+}
+
+function extractVideoExtension({ rawFilename = "", mediaUrl = "", mimeType = "" } = {}) {
+  const candidates = [rawFilename];
+  if (mediaUrl) {
+    try {
+      candidates.push(new URL(String(mediaUrl)).pathname);
+    } catch (_) {
+      candidates.push(String(mediaUrl));
+    }
+  }
+  for (const candidate of candidates) {
+    const match = /\.(mkv|mp4|m4v|webm|mov|avi|ts|m2ts)(?:$|[?#])/i.exec(
+      String(candidate || "").trim()
+    );
+    if (match) {
+      return `.${match[1].toLowerCase()}`;
+    }
+  }
+  const mime = String(mimeType || "").toLowerCase();
+  if (mime.includes("mp4")) return ".mp4";
+  if (mime.includes("matroska") || mime.includes("mkv")) return ".mkv";
+  if (mime.includes("webm")) return ".webm";
+  if (mime.includes("quicktime")) return ".mov";
+  return ".mp4";
+}
+
+function extractFourDigitYear(value = "") {
+  const match = /\b(19\d{2}|20\d{2})\b/.exec(String(value || ""));
+  return match ? match[1] : "";
+}
+
+export function formatExternalDownloadFilename({
+  itemType = "",
+  itemTitle = "",
+  episodeTitle = "",
+  year = "",
+  season = null,
+  episode = null,
+  rawFilename = "",
+  mediaUrl = "",
+  mimeType = ""
+} = {}) {
+  const ext = extractVideoExtension({ rawFilename, mediaUrl, mimeType });
+  const normalizedType = String(itemType || "")
+    .trim()
+    .toLowerCase();
+  const seasonNum = Number(season);
+  const episodeNum = Number(episode);
+  const hasEpisodeNumbers =
+    Number.isFinite(seasonNum) && seasonNum > 0 && Number.isFinite(episodeNum) && episodeNum > 0;
+  const isSeries =
+    normalizedType === "series" ||
+    normalizedType === "tv" ||
+    normalizedType === "episode" ||
+    hasEpisodeNumbers;
+
+  const cleanShowOrMovie = sanitizeFilenameSegment(itemTitle);
+  if (isSeries && cleanShowOrMovie && hasEpisodeNumbers) {
+    const s = String(Math.trunc(seasonNum)).padStart(2, "0");
+    const e = String(Math.trunc(episodeNum)).padStart(2, "0");
+    const code = `S${s}E${e}`;
+    const cleanEp = sanitizeFilenameSegment(episodeTitle)
+      .replace(new RegExp(`^${code}\\s*[-:·•]?\\s*`, "i"), "")
+      .trim();
+    const includeEp =
+      cleanEp && cleanEp.toLowerCase() !== cleanShowOrMovie.toLowerCase() ? ` - ${cleanEp}` : "";
+    return `${cleanShowOrMovie} - ${code}${includeEp}${ext}`;
+  }
+
+  if (cleanShowOrMovie) {
+    const y = extractFourDigitYear(year);
+    const hasYear = y && cleanShowOrMovie.includes(y);
+    return `${cleanShowOrMovie}${y && !hasYear ? ` (${y})` : ""}${ext}`;
+  }
+
+  const fallbackBase = sanitizeFilenameSegment(
+    String(rawFilename || "").replace(/\.(mkv|mp4|m4v|webm|mov|avi|ts|m2ts)$/i, "")
+  );
+  return `${fallbackBase || "video"}${ext}`;
+}
+
 export function shouldAutoFallbackToVlcOnMobile({
   platform = "other",
   offlineDownloadId = "",

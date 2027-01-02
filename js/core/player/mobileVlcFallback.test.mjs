@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  formatExternalDownloadFilename,
   pickBestSubtitleUrlForVlc,
   resolveDirectStreamUrlForVlc,
   shouldAutoFallbackToVlcOnMobile,
@@ -146,4 +147,47 @@ test("buildIosVlcDownloadUrl creates valid vlc-x-callback download link", () => 
   assert.equal(parsed.pathname, "/download");
   assert.equal(parsed.searchParams.get("url"), "https://cdn.debrid.test/movie.mkv");
   assert.equal(parsed.searchParams.get("filename"), "Movie.2026.mkv");
+});
+
+test("formatExternalDownloadFilename produces VLC-groupable series and clean movie filenames", () => {
+  assert.equal(
+    formatExternalDownloadFilename({
+      itemType: "series",
+      itemTitle: "Harry Potter",
+      season: 1,
+      episode: 1,
+      episodeTitle: "O Menino Que Sobreviveu",
+      rawFilename: "Harry.Potter.S01E01.1080p.WEB-DL.mkv"
+    }),
+    "Harry Potter - S01E01 - O Menino Que Sobreviveu.mkv"
+  );
+  assert.equal(
+    formatExternalDownloadFilename({
+      itemType: "series",
+      itemTitle: "Harry Potter",
+      season: 2,
+      episode: 10,
+      episodeTitle: "S02E10 - A Câmara Secreta",
+      mediaUrl: "https://cdn.debrid.test/files/ep10.mp4?token=abc"
+    }),
+    "Harry Potter - S02E10 - A Câmara Secreta.mp4"
+  );
+  assert.equal(
+    formatExternalDownloadFilename({
+      itemType: "movie",
+      itemTitle: "Vingadores: Doomsday",
+      year: "2026",
+      rawFilename: "Avengers.Doomsday.2026.1080p.WEB.h264.mkv"
+    }),
+    "Vingadores Doomsday (2026).mkv"
+  );
+  assert.equal(
+    formatExternalDownloadFilename({
+      itemType: "movie",
+      itemTitle: "Duna (2024)",
+      year: "2024",
+      mediaUrl: "https://cdn.debrid.test/stream"
+    }),
+    "Duna (2024).mp4"
+  );
 });
