@@ -68,6 +68,7 @@ export function browserPlayerControls({
     : "";
   const items = [
     ["subtitleDialog", "captions", labels.subtitle],
+    ["easySubtitleFix", "captions", labels.easySubtitleFix || "Corrigir Legenda"],
     ["audioTrack", "audio-lines", labels.audio],
     ["episodes", "list-video", labels.episode],
     ["source", offline ? "hard-drive" : "layers", offline ? labels.file : labels.stream],

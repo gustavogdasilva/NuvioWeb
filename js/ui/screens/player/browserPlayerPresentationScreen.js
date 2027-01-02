@@ -6,6 +6,8 @@ import {
 import { I18n } from "../../../i18n/index.js";
 import { formatSubtitleManualSyncTimestamp } from "../../../core/player/subtitleManualSync.js";
 import { PlayerController } from "../../../core/player/playerController.js";
+import { PlayerSettingsStore } from "../../../data/local/playerSettingsStore.js";
+import { isPortugueseSubtitleOption } from "../../../core/streams/easyModeSelector.js";
 import { renderSubtitleDialogueEntry, SubtitleDialoguePanel } from "./subtitleDialoguePanel.js";
 import {
   browserPlayerChrome,
@@ -824,9 +826,10 @@ export const BrowserPlayerPresentationScreen = {
         ? `<div class="nv-sub-status">${playerText(t("subtitle_no_tracks", "No subtitles for this title."))}</div>`
         : "";
     const offSelected = this.getSelectedSubtitleLanguageKey() === "__off__";
+    const easyQuickFix = this.renderEasyModeSubtitleQuickFix?.() || "";
     dialog.innerHTML =
       playerPanelHead(t("player_caption_subtitle", "Subtitle"), "subtitleDialog") +
-      `<div class="nv-panel-body nv-subtitle-options">${renderSubtitleDialogueEntry()}<button type="button" class="nv-sub-appearance" data-action="proposalSubtitleStyle"><span class="nv-sub-appearance-icon">${playerDesignIcon("captions")}</span><span class="nv-copy"><strong>${playerText(t("player_subtitle_appearance_sync", "Appearance & synchronization"))}</strong><small>${playerText(t("player_subtitle_appearance_sync_hint", "Font, outline, delay and line sync"))}</small></span></button><section class="nv-sub-card"><h3 class="nv-sub-card-title">${playerText(t("subtitle_tab_language", "Language"))}</h3><div class="nv-sub-select-wrap"><button type="button" class="nv-sub-select" data-action="proposalSubtitleLanguageToggle" aria-expanded="${this.proposalSubtitleLanguagePickerOpen ? "true" : "false"}"><span class="nv-sub-select-value">${playerText(selectedLanguageLabel)}</span>${playerDesignIcon(this.proposalSubtitleLanguagePickerOpen ? "chevron-up" : "chevron-down")}</button>${this.proposalSubtitleLanguagePickerOpen ? `<div class="nv-sub-select-menu" role="listbox" aria-label="${playerText(t("subtitle_tab_language", "Language"))}">${languageOptions}</div>` : ""}</div></section><section class="nv-sub-card"><h3 class="nv-sub-card-title">${playerText(t("player_caption_subtitle", "Subtitle"))}</h3><button type="button" class="nv-sub-row nv-sub-off${offSelected ? " is-selected" : ""}" data-action="proposalSubtitleOff" aria-pressed="${offSelected ? "true" : "false"}"><span class="nv-sub-row-copy"><span class="nv-sub-row-title">${playerText(t("subtitle_none", "Off"))}</span></span><span class="nv-sub-row-state">${offSelected ? playerDesignIcon("check") : ""}</span></button>${group(t("player_subtitles_inside", "Built-in"), internal)}${embeddedStatus}${group(this.offlineDownloadId ? t("player_subtitles_saved", "Saved on device") : t("player_subtitles_addon", "Add-ons"), addons)}${loadingStatus}${emptyStatus}</section></div>`;
+      `<div class="nv-panel-body nv-subtitle-options">${easyQuickFix}${renderSubtitleDialogueEntry()}<button type="button" class="nv-sub-appearance" data-action="proposalSubtitleStyle"><span class="nv-sub-appearance-icon">${playerDesignIcon("captions")}</span><span class="nv-copy"><strong>${playerText(t("player_subtitle_appearance_sync", "Appearance & synchronization"))}</strong><small>${playerText(t("player_subtitle_appearance_sync_hint", "Font, outline, delay and line sync"))}</small></span></button><section class="nv-sub-card"><h3 class="nv-sub-card-title">${playerText(t("subtitle_tab_language", "Language"))}</h3><div class="nv-sub-select-wrap"><button type="button" class="nv-sub-select" data-action="proposalSubtitleLanguageToggle" aria-expanded="${this.proposalSubtitleLanguagePickerOpen ? "true" : "false"}"><span class="nv-sub-select-value">${playerText(selectedLanguageLabel)}</span>${playerDesignIcon(this.proposalSubtitleLanguagePickerOpen ? "chevron-up" : "chevron-down")}</button>${this.proposalSubtitleLanguagePickerOpen ? `<div class="nv-sub-select-menu" role="listbox" aria-label="${playerText(t("subtitle_tab_language", "Language"))}">${languageOptions}</div>` : ""}</div></section><section class="nv-sub-card"><h3 class="nv-sub-card-title">${playerText(t("player_caption_subtitle", "Subtitle"))}</h3><button type="button" class="nv-sub-row nv-sub-off${offSelected ? " is-selected" : ""}" data-action="proposalSubtitleOff" aria-pressed="${offSelected ? "true" : "false"}"><span class="nv-sub-row-copy"><span class="nv-sub-row-title">${playerText(t("subtitle_none", "Off"))}</span></span><span class="nv-sub-row-state">${offSelected ? playerDesignIcon("check") : ""}</span></button>${group(t("player_subtitles_inside", "Built-in"), internal)}${embeddedStatus}${group(this.offlineDownloadId ? t("player_subtitles_saved", "Saved on device") : t("player_subtitles_addon", "Add-ons"), addons)}${loadingStatus}${emptyStatus}</section></div>`;
     dialog.querySelector(".nv-panel-body").scrollTop = scroll;
     return true;
   },
@@ -901,8 +904,86 @@ export const BrowserPlayerPresentationScreen = {
   renderProposalEpisodeCard(episode, index, { thumbnail, date, current, duration }) {
     return `<button type="button" class="nv-episode-card player-episode-item${current ? " selected" : ""}" data-episode-index="${index}" aria-pressed="${current}" aria-current="${current ? "true" : "false"}"><span class="player-episode-thumb-wrap">${current ? `<span class="nv-episode-current">${playerDesignIcon("play")}</span>` : ""}${thumbnail ? `<img class="player-episode-thumb" src="${playerText(thumbnail)}" alt="" loading="lazy" decoding="async" />` : '<span class="player-episode-thumb-fallback"></span>'}</span><span class="nv-episode-copy">${current ? `<span class="nv-episode-current-label">${playerText(t("sources_playing", "Playing"))}</span>` : ""}<strong>${playerText([episode.episode, episode.title || t("episodes_episode", "Episode")].filter((v) => v !== null && v !== undefined && v !== "").join(". "))}</strong><small>${playerText([date, duration].filter(Boolean).join(" · "))}</small><p>${playerText(episode.overview || episode.description || "")}</p></span></button>`;
   },
+  renderEasyModeSubtitleQuickFix() {
+    if (!PlayerSettingsStore.get().easyModeEnabled) return "";
+    const options = this.collectSubtitleOptionItems?.() || [];
+    const ptOptions = options.filter((entry) => isPortugueseSubtitleOption(entry));
+    const active = options.find((entry) => entry?.selected && entry.sourceType !== "off") || null;
+    const delayMs = Number(this.subtitleDelayMs || 0);
+    const delayText = `${delayMs > 0 ? "+" : ""}${(delayMs / 1000).toFixed(1)}s`;
+    let summary = String(this.easySubtitleStatus || "").trim();
+    if (!summary) {
+      if (active) {
+        const name = String(
+          active.languageLabel || active.title || active.label || "Legenda"
+        ).trim();
+        const source = String(active.meta || active.secondary || "").trim();
+        const ptIdx = ptOptions.findIndex((entry) => entry.selected);
+        const count =
+          ptIdx >= 0 && ptOptions.length ? ` (${ptIdx + 1}/${ptOptions.length} PT-BR)` : "";
+        summary =
+          [name, source && !name.includes(source) ? source : ""].filter(Boolean).join(" · ") +
+          count;
+      } else {
+        summary = ptOptions.length
+          ? `Nenhuma legenda ativa · ${ptOptions.length} em PT-BR disponíveis`
+          : "Nenhuma legenda ativa";
+      }
+    }
+    return `<section class="nv-sub-card nv-easy-sub-fix">
+      <div class="nv-easy-sub-head">
+        <h3 class="nv-sub-card-title">Corrigir Legenda</h3>
+        <span class="nv-easy-sub-delay" dir="ltr">${playerText(delayText)}</span>
+      </div>
+      <div class="nv-easy-sub-status">${playerText(summary)}</div>
+      <button type="button" class="nv-easy-sub-btn is-primary player-control-btn" data-action="easySubtitleNextPtBr">Trocar legenda PT-BR</button>
+      <div class="nv-easy-sub-grid">
+        <button type="button" class="nv-easy-sub-btn player-control-btn" data-action="proposalDelayPlus">Adiantada (+0.5s)</button>
+        <button type="button" class="nv-easy-sub-btn player-control-btn" data-action="proposalDelayMinus">Atrasada (-0.5s)</button>
+        <button type="button" class="nv-easy-sub-btn player-control-btn" data-action="manualSyncStart">Sincronizar fala</button>
+        <button type="button" class="nv-easy-sub-btn player-control-btn" data-action="easySubtitleDelayReset">Zerar (0.0s)</button>
+      </div>
+    </section>`;
+  },
+  cycleEasyModePortugueseSubtitle() {
+    const options = this.collectSubtitleOptionItems?.() || [];
+    const ptOptions = options.filter((entry) => isPortugueseSubtitleOption(entry));
+    const pool = ptOptions.length
+      ? ptOptions
+      : options.filter((entry) => entry && entry.sourceType !== "off" && !entry.entry?.disabled);
+    if (!pool.length) {
+      this.easySubtitleStatus = "Nenhuma outra legenda encontrada para este título.";
+      this.renderSubtitleDialog();
+      return true;
+    }
+    const currentIdx = pool.findIndex((entry) => entry.selected);
+    const nextIdx = currentIdx >= 0 ? (currentIdx + 1) % pool.length : 0;
+    const nextOption = pool[nextIdx];
+    this.selectSubtitleOption?.(nextOption, { focusOptions: false });
+    const label = String(
+      nextOption.meta ||
+        nextOption.secondary ||
+        nextOption.title ||
+        nextOption.languageLabel ||
+        "Legenda"
+    ).trim();
+    this.easySubtitleStatus = `Legenda ${nextIdx + 1}/${pool.length}: ${label}`;
+    this.renderSubtitleDialog();
+    return true;
+  },
   handleProposalAction(action) {
     if (!this.uiRefs?.root?.classList.contains("nv-player")) return false;
+    if (action === "easySubtitleNextPtBr") {
+      return this.cycleEasyModePortugueseSubtitle();
+    }
+    if (action === "easySubtitleDelayReset") {
+      this.subtitleDelayMs = 0;
+      this.easySubtitleStatus = "Atraso da legenda zerado (0.0s)";
+      this.schedulePersistPlayerPresentationSettings();
+      this.applySubtitlePresentationSettings();
+      this.renderSubtitleDialog();
+      return true;
+    }
     if (action === "subtitleDialogueOpen" || action === "subtitleDialogueBack") {
       if (action === "subtitleDialogueBack") this.closeSubtitleDialogueSearch();
       else {
@@ -948,13 +1029,15 @@ export const BrowserPlayerPresentationScreen = {
       return true;
     }
     if (action === "proposalDelayMinus" || action === "proposalDelayPlus") {
+      const deltaMs = action === "proposalDelayMinus" ? -500 : 500;
       this.subtitleDelayMs = Math.max(
-        -10000,
-        Math.min(
-          10000,
-          Number(this.subtitleDelayMs || 0) + (action === "proposalDelayMinus" ? -500 : 500)
-        )
+        -60000,
+        Math.min(60000, Number(this.subtitleDelayMs || 0) + deltaMs)
       );
+      this.easySubtitleStatus =
+        deltaMs > 0
+          ? "Legenda atrasada em +0.5s (corrigindo legenda adiantada)"
+          : "Legenda adiantada em -0.5s (corrigindo legenda atrasada)";
       this.schedulePersistPlayerPresentationSettings();
       this.applySubtitlePresentationSettings();
       this.renderSubtitleDialog();

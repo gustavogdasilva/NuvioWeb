@@ -16,6 +16,7 @@ import {
 import { BrowserOfflineDownloadOptions } from "../../components/browserOfflineDownloadOptions.js";
 import { resolveMediaMimeType } from "../../../core/offline/offlineMediaType.js";
 import { filterFilenameStreams } from "../../../core/streams/filenameStreamPolicy.js";
+import { pickEasyModeOptions } from "../../../core/streams/easyModeSelector.js";
 import { groupStreamsBySource } from "../../../core/streams/streamSourceGroups.js";
 import { renderFilenamePlaybackBadge } from "../../components/filenamePlaybackBadge.js";
 import { PartyRepository } from "../../../core/party/partyRepository.js";
@@ -780,6 +781,8 @@ export const StreamScreen = {
     this.sourceChips = [];
     this.addonLogoLookup = {};
     this.addonFilter = "all";
+    this.easyModeShowAllSources = false;
+    this.easyModeOptions = null;
     this.hasRenderedStreamRouteShell = false;
     this.bindStreamParty?.();
     // Returning here from the player is a back navigation, not a fresh open, so
@@ -3000,6 +3003,11 @@ export const StreamScreen = {
     const filtered = this.getFilteredStreams();
     const hasPendingForFilter = this.hasPendingSourceLoads();
     const hasAnyStreams = this.streams.length > 0;
+    const isDownloadMode = Boolean(this.params?.downloadMode);
+    const easyModeSettingEnabled = Boolean(PlayerSettingsStore.get().easyModeEnabled);
+    const easyModeActive = Boolean(easyModeSettingEnabled && !this.easyModeShowAllSources);
+    const easyOptions = easyModeActive ? pickEasyModeOptions(this.streams, { isSeries }) : null;
+    this.easyModeOptions = easyOptions;
     const streamBadgesEnabled = DebridSettingsStore.get().streamBadgesEnabled !== false;
     const badgeSettings = StreamBadgeSettingsStore.snapshot();
     const showAddonLogo = badgeSettings.showAddonLogo === true;
@@ -3011,7 +3019,70 @@ export const StreamScreen = {
     const normalStreams = filtered.filter((stream) => stream !== topSections.lastUsedStream);
 
     let body = "";
-    if (filtered.length && addonLogosReady) {
+    if (easyModeActive) {
+      if (hasAnyStreams) {
+        const dub = easyOptions.dublado;
+        const leg = easyOptions.legendado;
+        const verb = isDownloadMode ? "Baixar" : "Assistir";
+        const ctaLabel = isDownloadMode ? "Baixar" : "Reproduzir";
+        const dubSub = dub.best
+          ? dub.summary
+          : hasPendingForFilter
+            ? "Buscando opções dubladas..."
+            : "Nenhuma opção dublada encontrada";
+        const legSub = leg.best
+          ? leg.summary
+          : hasPendingForFilter
+            ? "Buscando opções legendadas..."
+            : "Nenhuma opção legendada encontrada";
+        const dubUnavailable = !dub.best && !hasPendingForFilter;
+        const legUnavailable = !leg.best && !hasPendingForFilter;
+        const sourcesNote = `${easyOptions.totalCount} ${easyOptions.totalCount === 1 ? "fonte" : "fontes"}${
+          hasPendingForFilter ? " · buscando..." : ""
+        }`;
+        body = `
+          <div class="stream-easy-container">
+            <div class="stream-easy-intro">${escapeHtml(
+              isDownloadMode
+                ? "Escolha o idioma para baixar — selecionamos automaticamente a melhor opção."
+                : "Escolha como prefere assistir — selecionamos automaticamente a melhor fonte."
+            )}</div>
+            <div class="stream-route-card-row stream-easy-row" data-stream-row="0">
+              <button type="button" class="stream-easy-card stream-easy-card-dub focusable${dubUnavailable ? " is-unavailable" : ""}" data-card-action="play" data-action="playEasyMode" data-easy-mode="dublado" data-stream-row="0">
+                <span class="stream-easy-card-icon" aria-hidden="true">BR</span>
+                <span class="stream-easy-card-copy">
+                  <span class="stream-easy-card-title">${verb} Dublado</span>
+                  <span class="stream-easy-card-summary">${escapeHtml(dubSub)}</span>
+                </span>
+                <span class="stream-easy-card-cta">${dub.best ? ctaLabel : hasPendingForFilter ? "Aguardando" : "Indisponível"}</span>
+              </button>
+            </div>
+            <div class="stream-route-card-row stream-easy-row" data-stream-row="1">
+              <button type="button" class="stream-easy-card stream-easy-card-leg focusable${legUnavailable ? " is-unavailable" : ""}" data-card-action="play" data-action="playEasyMode" data-easy-mode="legendado" data-stream-row="1">
+                <span class="stream-easy-card-icon" aria-hidden="true">CC</span>
+                <span class="stream-easy-card-copy">
+                  <span class="stream-easy-card-title">${verb} Legendado</span>
+                  <span class="stream-easy-card-summary">${escapeHtml(legSub)}</span>
+                </span>
+                <span class="stream-easy-card-cta">${leg.best ? ctaLabel : hasPendingForFilter ? "Aguardando" : "Indisponível"}</span>
+              </button>
+            </div>
+            <div class="stream-route-card-row stream-easy-row stream-easy-row-advanced" data-stream-row="2">
+              <button type="button" class="stream-easy-advanced-btn focusable" data-card-action="play" data-action="easyModeShowAll" data-stream-row="2">
+                <span class="stream-easy-advanced-title">Ver todas as fontes (Avançado)</span>
+                <span class="stream-easy-advanced-meta">${escapeHtml(sourcesNote)}</span>
+              </button>
+            </div>
+          </div>
+        `;
+      } else if (this.loading || hasPendingForFilter) {
+        body = `<div class="stream-easy-loading-hint">Preparando as melhores opções...</div>${this.renderLoadingCards(2)}`;
+      } else if (this.error) {
+        body = `<div class="stream-route-empty">${escapeHtml(this.error)}</div>`;
+      } else {
+        body = this.renderEmptyStreamsState();
+      }
+    } else if (filtered.length && addonLogosReady) {
       body = this.renderStreamListCards(
         normalStreams,
         streamBadgesEnabled,
@@ -3061,23 +3132,33 @@ export const StreamScreen = {
             }
             ${
               Platform.isBrowser()
-                ? `<div class="stream-route-panel-shell${this.params?.downloadMode ? " is-download-mode" : ""}">
+                ? `<div class="stream-route-panel-shell${this.params?.downloadMode ? " is-download-mode" : ""}${easyModeActive ? " is-easy-mode" : ""}">
                      <header class="stream-route-panel-header">
                        <div class="stream-route-panel-heading">
                          <span class="stream-route-panel-title">${escapeHtml(
                            this.params?.downloadMode
                              ? t("downloads_download", {}, "Baixar")
-                             : t("stream_panel_title", {}, "Streams")
+                             : easyModeActive
+                               ? "Modo Fácil"
+                               : t("stream_panel_title", {}, "Streams")
                          )}</span>
-                         ${this.renderStreamPanelSummary()}
+                         ${easyModeActive ? "" : this.renderStreamPanelSummary()}
                        </div>
                        <div class="stream-route-filter-row">
-                         ${this.renderAddonFilterPicker()}
+                         ${
+                           easyModeActive
+                             ? `<span class="stream-easy-mode-pill" aria-hidden="true">Modo Fácil</span>`
+                             : `${
+                                 easyModeSettingEnabled
+                                   ? `<button type="button" class="stream-easy-return-btn" data-action="easyModeReturn">← Modo Fácil</button>`
+                                   : ""
+                               }${this.renderAddonFilterPicker()}`
+                         }
                          ${this.renderStreamRefreshAction()}
                        </div>
                      </header>
                      ${
-                       this.params?.downloadMode
+                       this.params?.downloadMode && !easyModeActive
                          ? `<div class="stream-download-mode-banner" role="status">
                               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M5 16v4h14v-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
                               <span>${escapeHtml(t("stream_download_mode_hint", {}, "Toque em qualquer fonte abaixo para escolher áudio, legenda e baixar."))}</span>
@@ -3230,6 +3311,33 @@ export const StreamScreen = {
     this.boundStreamFilterRowHandler = (event) => {
       const target = event.target instanceof Element ? event.target : null;
       if (!target || !this.container?.contains(target)) {
+        return;
+      }
+      const easyPlay = target.closest("[data-action='playEasyMode']");
+      if (easyPlay) {
+        event.preventDefault();
+        event.stopPropagation();
+        this.playEasyModeOption(easyPlay.dataset.easyMode);
+        return;
+      }
+      const easyShowAll = target.closest("[data-action='easyModeShowAll']");
+      if (easyShowAll) {
+        event.preventDefault();
+        event.stopPropagation();
+        this.easyModeShowAllSources = true;
+        this.listScrollTop = 0;
+        this.render();
+        return;
+      }
+      const easyReturn = target.closest("[data-action='easyModeReturn']");
+      if (easyReturn) {
+        event.preventDefault();
+        event.stopPropagation();
+        this.easyModeShowAllSources = false;
+        this.addonFilter = "all";
+        this.addonPickerOpen = false;
+        this.listScrollTop = 0;
+        this.render();
         return;
       }
       const fallback = target.closest("[data-action='labelFallbackReason']");
@@ -3695,6 +3803,32 @@ export const StreamScreen = {
     return returnRoute === "stream" ? {} : { skipStackPush: true, replaceHistory: true };
   },
 
+  playEasyModeOption(mode = "dublado") {
+    const normalizedMode = mode === "legendado" ? "legendado" : "dublado";
+    const option = this.easyModeOptions?.[normalizedMode];
+    if (!option?.best) {
+      if (this.hasPendingSourceLoads?.()) {
+        this.showStreamToast("Ainda buscando opções, aguarde um instante...");
+      } else {
+        this.showStreamToast(
+          normalizedMode === "dublado"
+            ? "Nenhuma opção dublada encontrada. Tente Legendado ou Ver todas as fontes."
+            : "Nenhuma opção legendada encontrada. Tente Dublado ou Ver todas as fontes."
+        );
+      }
+      return;
+    }
+    this.addonFilter = "all";
+    if (this.params?.downloadMode) {
+      void this.startOfflineDownload(option.best.id);
+      return;
+    }
+    void this.playStream(option.best.id, {
+      easyModeIntent: normalizedMode,
+      easyModeCandidates: option.ranked
+    });
+  },
+
   async playStream(
     streamId,
     {
@@ -3705,13 +3839,18 @@ export const StreamScreen = {
       playerOverride = "",
       automatic = false,
       failedExternalStreamIds = [],
-      failedExternalAttempts = new Set()
+      failedExternalAttempts = new Set(),
+      easyModeIntent = null,
+      easyModeCandidates = null
     } = {}
   ) {
     this.cancelAutoPlayCountdown();
     this.cancelAutoPlaySelectionWait();
     const filtered = this.getFilteredStreams();
-    const selected = offlineStream || filtered.find((stream) => stream.id === streamId);
+    const selected =
+      offlineStream ||
+      filtered.find((stream) => stream.id === streamId) ||
+      this.streams.find((stream) => stream.id === streamId);
     if (!selected) {
       this.showStreamToast(
         t(
@@ -4040,9 +4179,13 @@ export const StreamScreen = {
       season: this.params?.season == null ? null : Number(this.params.season),
       episode: this.params?.episode == null ? null : Number(this.params.episode),
       episodes: Array.isArray(this.params?.episodes) ? this.params.episodes : [],
-      streamCandidates: playerStreamCandidates,
+      streamCandidates:
+        Array.isArray(easyModeCandidates) && easyModeCandidates.length
+          ? easyModeCandidates
+          : playerStreamCandidates,
       streamCandidatesComplete: this.params?.autoResolvedStreamsComplete !== false && !this.loading,
       preferredStreamId: selected.id,
+      easyModeIntent: easyModeIntent || null,
       // A relayed source cannot be ready when the player opens it: the server has to
       // copy the film first. The player is given the status URL for this exact source
       // so it can wait, with its spinner, before it asks for a frame.
@@ -4120,6 +4263,23 @@ export const StreamScreen = {
     const actionTarget = target.closest?.("[data-action]") || target;
     this.onPointerFocus(actionTarget);
     const action = String(actionTarget.dataset.action || "");
+    if (action === "playEasyMode") {
+      this.playEasyModeOption(actionTarget.dataset.easyMode);
+      return true;
+    }
+    if (action === "easyModeShowAll") {
+      this.easyModeShowAllSources = true;
+      this.listScrollTop = 0;
+      this.render();
+      return true;
+    }
+    if (action === "easyModeReturn") {
+      this.easyModeShowAllSources = false;
+      this.addonFilter = "all";
+      this.listScrollTop = 0;
+      this.render();
+      return true;
+    }
     if (action === "setFilter") {
       const addon = String(actionTarget.dataset.addon || "all");
       const { chips } = this.getFocusLists();
@@ -4296,6 +4456,23 @@ export const StreamScreen = {
       return;
     }
     const action = String(current.dataset.action || "");
+    if (action === "playEasyMode") {
+      this.playEasyModeOption(current.dataset.easyMode);
+      return;
+    }
+    if (action === "easyModeShowAll") {
+      this.easyModeShowAllSources = true;
+      this.listScrollTop = 0;
+      this.render();
+      return;
+    }
+    if (action === "easyModeReturn") {
+      this.easyModeShowAllSources = false;
+      this.addonFilter = "all";
+      this.listScrollTop = 0;
+      this.render();
+      return;
+    }
     if (action === "setFilter") {
       const addon = String(current.dataset.addon || "all");
       this.setAddonFilter(

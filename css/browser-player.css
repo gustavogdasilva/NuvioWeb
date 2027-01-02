@@ -2697,3 +2697,64 @@
     background: var(--player-secondary, var(--secondary-color));
   }
 }
+
+/* Easy Mode Subtitle Quick-Fix card (Web & iPhone PWA) */
+.desktop-browser #player #playerUiRoot.player-presentation .nv-easy-sub-fix {
+  border-color: rgba(56, 189, 248, 0.35);
+  background: color-mix(in srgb, #38bdf8 10%, var(--nv-panel));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.desktop-browser #player #playerUiRoot.player-presentation .nv-easy-sub-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.desktop-browser #player #playerUiRoot.player-presentation .nv-easy-sub-head .nv-sub-card-title {
+  margin: 0;
+}
+
+.desktop-browser #player #playerUiRoot.player-presentation .nv-easy-sub-delay {
+  font-size: 12px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--nv-paper);
+}
+
+.desktop-browser #player #playerUiRoot.player-presentation .nv-easy-sub-status {
+  font-size: 12px;
+  line-height: 1.35;
+  color: rgba(224, 242, 254, 0.9);
+}
+
+.desktop-browser #player #playerUiRoot.player-presentation .nv-easy-sub-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.desktop-browser #player #playerUiRoot.player-presentation .nv-easy-sub-btn {
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--nv-line);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--nv-paper);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: center;
+  cursor: pointer;
+}
+
+.desktop-browser #player #playerUiRoot.player-presentation .nv-easy-sub-btn.is-primary {
+  background: rgba(56, 189, 248, 0.24);
+  border-color: rgba(56, 189, 248, 0.55);
+  color: #e0f2fe;
+}

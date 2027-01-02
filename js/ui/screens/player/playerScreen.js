@@ -11783,6 +11783,15 @@ export const PlayerScreen = {
       title: t("subtitle_dialog_title", {}, "Subtitles")
     });
 
+    if (PlayerSettingsStore.get().easyModeEnabled) {
+      base.push({
+        action: "easySubtitleFix",
+        label: "Corrigir Legenda",
+        title: "Corrigir Legenda",
+        className: "is-easy-subtitle-fix"
+      });
+    }
+
     base.push({
       action: "audioTrack",
       icon:
@@ -11870,6 +11879,7 @@ export const PlayerScreen = {
       },
       find("playNextEpisode"),
       find("subtitleDialog"),
+      find("easySubtitleFix"),
       find("audioTrack"),
       find("episodes"),
       {
@@ -17552,6 +17562,7 @@ export const PlayerScreen = {
   getPtBrSubtitlePolicyDecision() {
     const currentStream = this.getCurrentStreamCandidate?.() || null;
     const fallbackDescriptor = [
+      this.params?.easyModeIntent,
       this.params?.streamTitle,
       this.params?.streamSubtitle,
       this.params?.filename,
@@ -22404,10 +22415,11 @@ ${!Environment.isBrowser() ? `<button type="button" class="player-episode-stream
       return;
     }
 
-    if (action === "subtitleDialog") {
-      if (this.subtitleDialogVisible) {
+    if (action === "subtitleDialog" || action === "easySubtitleFix") {
+      if (action === "subtitleDialog" && this.subtitleDialogVisible) {
         this.closeSubtitleDialog();
       } else {
+        this.easySubtitleStatus = "";
         this.openSubtitleDialog();
       }
       return;

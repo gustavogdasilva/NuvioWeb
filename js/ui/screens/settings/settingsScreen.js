@@ -8582,6 +8582,11 @@ export const SettingsScreen = {
       );
     }
 
+    this.actionMap.set("playback:easyMode", () => {
+      PlayerSettingsStore.set({
+        easyModeEnabled: !PlayerSettingsStore.get().easyModeEnabled
+      });
+    });
     this.actionMap.set("playback:autoplay", () => {
       PlayerSettingsStore.set({
         autoplayNextEpisode: !PlayerSettingsStore.get().autoplayNextEpisode
@@ -9755,7 +9760,14 @@ export const SettingsScreen = {
       <div class="settings-group-heading"><div class="settings-group-title">${escapeHtml(t("next_episode_label", {}, "Next Episode"))}</div></div>
       ${nextEpisodeRows}${nextEpisodeDetailsRows}
     `;
-    const generalBody = `<div class="settings-stack">${externalRows}${nextEpisodeRows}${skipIntroRows}${playerInformationRows}${autoSkipRows}${clockRows}${nextEpisodeDetailsRows}${autoSelectionRows}</div>`;
+    const easyModeRow = this.renderToggleRow({
+      focusKey: "playback:easyMode",
+      title: "Modo Fácil (Dublado / Legendado)",
+      subtitle:
+        "Mostra botões simples de Dublado ou Legendado e atalho rápido para corrigir legenda.",
+      checked: Boolean(model.player.easyModeEnabled)
+    });
+    const generalBody = `<div class="settings-stack">${easyModeRow}${externalRows}${nextEpisodeRows}${skipIntroRows}${playerInformationRows}${autoSkipRows}${clockRows}${nextEpisodeDetailsRows}${autoSelectionRows}</div>`;
 
     this.actionMap.set("playback:filenameRouting", () =>
       PlayerSettingsStore.set({
@@ -10179,7 +10191,7 @@ export const SettingsScreen = {
         </details>
         ${!filenameStreamFilter(model.player).includes("all") ? `<p class="settings-filename-filter-warning" role="note">${escapeHtml(t("settings_filename_filter_warning", {}, "Incorrect filenames can hide playable streams, including Unknown results."))}</p>` : ""}
       `;
-      const generalRows = playerInformationRows + clockRows + streamFilterRows;
+      const generalRows = easyModeRow + playerInformationRows + clockRows + streamFilterRows;
       const preview = this.renderSettingsStreamPreview(model, true);
       const general = stack(generalRows + streamFilterHelp) + preview;
       return (

@@ -94,6 +94,7 @@ const DEFAULTS = {
   persistAudioAmplification: false,
   // Auto stream selection (matches the Android TV app). When the mode is not
   // MANUAL, pressing play auto-selects a stream and plays it after a countdown.
+  easyModeEnabled: false,
   streamAutoPlayMode: "MANUAL",
   // AUTO is evaluated on this device, never persisted as a device capability.
   streamAutoPlayHdrPreference: "AUTO",
@@ -420,6 +421,7 @@ export function normalizePlayerSettings(settings = {}) {
     addonSubtitleStartupModeAutoPreferred: Boolean(
       persistentSettings.addonSubtitleStartupModeAutoPreferred
     ),
+    easyModeEnabled: persistentSettings.easyModeEnabled === true,
     streamAutoPlayMode: normalizeStreamAutoPlayMode(
       persistentSettings.streamAutoPlayMode ?? DEFAULTS.streamAutoPlayMode
     ),
