@@ -5,6 +5,8 @@ function normalizePolicyText(value = "") {
     .toLowerCase();
 }
 
+export const NON_PORTUGUESE_AUDIO_TARGET = "__non_pt__";
+
 const LEGENDADO_PATTERN =
   /(?:^|[^a-z0-9])(legendado|legendada|leg|subbed|subtitled|pt[\s._-]*br[\s._-]*sub|legenda[\s._-]*pt(?:[\s._-]*br)?)(?:$|[^a-z0-9])/i;
 
@@ -64,6 +66,38 @@ export function classifyStreamDubSubIntent(descriptor = "") {
   return "neutral";
 }
 
+export function resolveStreamAudioIntent({ explicitIntent = null, streamDescriptor = "" } = {}) {
+  const explicit = normalizePolicyText(explicitIntent).trim();
+  if (explicit === "dublado" || explicit === "legendado") {
+    return explicit;
+  }
+  const classified = classifyStreamDubSubIntent(streamDescriptor);
+  if (classified === "dublado" || classified === "legendado") {
+    return classified;
+  }
+  return "neutral";
+}
+
+export function resolvePreferredAudioTargetsForIntent({
+  explicitIntent = null,
+  streamDescriptor = "",
+  originalLanguage = ""
+} = {}) {
+  const intent = resolveStreamAudioIntent({ explicitIntent, streamDescriptor });
+  if (intent === "dublado") {
+    return ["pt-br", "pt"];
+  }
+  if (intent === "legendado") {
+    const normalizedOriginal = String(originalLanguage || "")
+      .trim()
+      .toLowerCase();
+    return Array.from(
+      new Set([normalizedOriginal, "original", NON_PORTUGUESE_AUDIO_TARGET].filter(Boolean))
+    );
+  }
+  return null;
+}
+
 export function isPortugueseAudioTrack(track = null) {
   if (!track || typeof track !== "object") {
     return null;
@@ -108,17 +142,22 @@ export function isPortugueseAudioTrack(track = null) {
 }
 
 /**
- * Enforces user's PT-BR subtitle / dublado policy:
- * - Selected "legendado" (or dual-audio with non-PT-BR audio) and audio is NOT PT-BR => force PT-BR subtitle.
- * - Selected "dublado" (or dual-audio with PT-BR audio) and audio IS PT-BR => force NO subtitle (off).
- * - Otherwise => defer to default player subtitle preferences.
+ * Enforces user's PT-BR audio & subtitle policy:
+ * - Selected "dublado" (or dual-audio with PT-BR audio) => force PT-BR audio and NO subtitle (off).
+ * - Selected "legendado" (or dual-audio with non-PT-BR audio) => force original/non-PT-BR audio and PT-BR subtitle.
+ * - Otherwise => defer to default player preferences.
  */
 export function resolvePtBrSubtitlePolicy({
+  explicitIntent = null,
   streamDescriptor = "",
   selectedAudioTrack = null,
   audioTracks = []
 } = {}) {
-  const intent = classifyStreamDubSubIntent(streamDescriptor);
+  const explicit = normalizePolicyText(explicitIntent).trim();
+  const intent =
+    explicit === "dublado" || explicit === "legendado"
+      ? explicit
+      : classifyStreamDubSubIntent(streamDescriptor);
   if (intent === "neutral") {
     return { action: "default", intent, audioIsPtBr: null, targets: null };
   }

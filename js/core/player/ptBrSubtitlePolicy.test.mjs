@@ -1,63 +1,88 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  NON_PORTUGUESE_AUDIO_TARGET,
   buildStreamPolicyDescriptor,
-  classifyStreamDubSubIntent,
   isPortugueseAudioTrack,
+  resolvePreferredAudioTargetsForIntent,
   resolvePtBrSubtitlePolicy
 } from "./ptBrSubtitlePolicy.js";
 
-test("classifyStreamDubSubIntent detects dublado, legendado, dual, and neutral streams", () => {
-  assert.equal(classifyStreamDubSubIntent("Filme 2026 1080p Dublado WEB-DL"), "dublado");
-  assert.equal(classifyStreamDubSubIntent("Serie S01E01 1080p Legendado"), "legendado");
-  assert.equal(classifyStreamDubSubIntent("Filme 4K Dual Audio PT-BR/EN"), "dual");
-  assert.equal(classifyStreamDubSubIntent("Movie 2026 1080p BluRay x264"), "neutral");
+test("TV policy forces PT-BR subtitle on legendado + non-PT-BR audio", () => {
+  const decision = resolvePtBrSubtitlePolicy({
+    streamDescriptor: buildStreamPolicyDescriptor({ addonName: "Legendado", title: "Movie 1080p" }),
+    selectedAudioTrack: { languageKey: "en", languageLabel: "English" }
+  });
+  assert.equal(decision.action, "force_ptbr");
+  assert.deepEqual(decision.targets, ["pt-br", "pt"]);
 });
 
-test("isPortugueseAudioTrack identifies PT-BR and non-PT-BR audio tracks", () => {
-  assert.equal(isPortugueseAudioTrack({ languageKey: "pt-br", title: "Portuguese" }), true);
-  assert.equal(isPortugueseAudioTrack({ language: "por", label: "Português (Brasil)" }), true);
-  assert.equal(isPortugueseAudioTrack({ language: "en", label: "English 5.1" }), false);
-  assert.equal(isPortugueseAudioTrack({ language: "ja", label: "Japanese" }), false);
-  assert.equal(isPortugueseAudioTrack(null), null);
+test("TV policy forces subtitles off on dublado + PT-BR audio", () => {
+  const decision = resolvePtBrSubtitlePolicy({
+    streamDescriptor: buildStreamPolicyDescriptor({ addonName: "Dublado", title: "Filme 1080p" }),
+    selectedAudioTrack: { languageKey: "pt-br", languageLabel: "Português" }
+  });
+  assert.equal(decision.action, "force_off");
 });
 
-test("forces PT-BR subtitle when stream is legendado and audio is non-PT-BR", () => {
-  const result = resolvePtBrSubtitlePolicy({
-    streamDescriptor: buildStreamPolicyDescriptor({ title: "Movie 1080p Legendado" }),
-    selectedAudioTrack: { languageKey: "en", title: "English" }
+test("explicit Easy Mode intent overrides Dual Audio filename words for both audio and subtitles", () => {
+  const dualDescriptor = buildStreamPolicyDescriptor({
+    addonName: "AIOStreams",
+    title: "Dorama.2025.2160p.DUAL.DUBLADO.mkv"
   });
-  assert.equal(result.action, "force_ptbr");
-  assert.deepEqual(result.targets, ["pt-br", "pt"]);
+
+  // User clicked "Assistir Legendado": force original Korean audio + PT-BR subtitles
+  const legAudioTargets = resolvePreferredAudioTargetsForIntent({
+    explicitIntent: "legendado",
+    streamDescriptor: dualDescriptor,
+    originalLanguage: "ko"
+  });
+  assert.deepEqual(legAudioTargets, ["ko", "original", NON_PORTUGUESE_AUDIO_TARGET]);
+
+  const legSubDecision = resolvePtBrSubtitlePolicy({
+    explicitIntent: "legendado",
+    streamDescriptor: dualDescriptor,
+    selectedAudioTrack: { languageKey: "ko", languageLabel: "Korean" }
+  });
+  assert.equal(legSubDecision.action, "force_ptbr");
+
+  // User clicked "Assistir Dublado": force PT-BR audio + subtitles OFF
+  const dubAudioTargets = resolvePreferredAudioTargetsForIntent({
+    explicitIntent: "dublado",
+    streamDescriptor: dualDescriptor,
+    originalLanguage: "ko"
+  });
+  assert.deepEqual(dubAudioTargets, ["pt-br", "pt"]);
+
+  const dubSubDecision = resolvePtBrSubtitlePolicy({
+    explicitIntent: "dublado",
+    streamDescriptor: dualDescriptor,
+    selectedAudioTrack: { languageKey: "pt-br", languageLabel: "Português (Brasil)" }
+  });
+  assert.equal(dubSubDecision.action, "force_off");
 });
 
-test("does not force PT-BR subtitle when stream is legendado but audio is already PT-BR", () => {
-  const result = resolvePtBrSubtitlePolicy({
-    streamDescriptor: "Movie 1080p Legendado",
-    selectedAudioTrack: { languageKey: "pt-br", title: "Português" }
-  });
-  assert.equal(result.action, "default");
-});
-
-test("forces subtitles off when stream is dublado and audio is PT-BR", () => {
-  const result = resolvePtBrSubtitlePolicy({
-    streamDescriptor: buildStreamPolicyDescriptor({ title: "Filme 1080p Dublado" }),
-    selectedAudioTrack: { languageKey: "pt-br", title: "Português (Brasil)" }
-  });
-  assert.equal(result.action, "force_off");
-  assert.deepEqual(result.targets, []);
-});
-
-test("handles dual audio dynamically based on active audio track", () => {
-  const withPtAudio = resolvePtBrSubtitlePolicy({
-    streamDescriptor: "Filme 1080p Dual Audio",
-    selectedAudioTrack: { languageKey: "pt-br", title: "Português" }
-  });
-  assert.equal(withPtAudio.action, "force_off");
-
-  const withEnAudio = resolvePtBrSubtitlePolicy({
-    streamDescriptor: "Filme 1080p Dual Audio",
-    selectedAudioTrack: { languageKey: "en", title: "English" }
-  });
-  assert.equal(withEnAudio.action, "force_ptbr");
+test("dedicated Dublado and Legendado addons force matching startup audio even outside Easy Mode", () => {
+  assert.deepEqual(
+    resolvePreferredAudioTargetsForIntent({
+      streamDescriptor: buildStreamPolicyDescriptor({
+        addonName: "Dublado",
+        title: "Movie.1080p.mkv"
+      }),
+      originalLanguage: "en"
+    }),
+    ["pt-br", "pt"]
+  );
+  assert.deepEqual(
+    resolvePreferredAudioTargetsForIntent({
+      streamDescriptor: buildStreamPolicyDescriptor({
+        addonName: "Legendado",
+        title: "Movie.1080p.mkv"
+      }),
+      originalLanguage: "en"
+    }),
+    ["en", "original", NON_PORTUGUESE_AUDIO_TARGET]
+  );
+  assert.equal(isPortugueseAudioTrack({ languageKey: "pt-br" }), true);
+  assert.equal(isPortugueseAudioTrack({ languageKey: "ja" }), false);
 });

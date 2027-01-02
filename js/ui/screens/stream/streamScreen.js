@@ -3044,8 +3044,8 @@ export const StreamScreen = {
           <div class="stream-easy-container">
             <div class="stream-easy-intro">${escapeHtml(
               isDownloadMode
-                ? "Escolha o idioma para baixar — selecionamos automaticamente a melhor opção."
-                : "Escolha como prefere assistir — selecionamos automaticamente a melhor fonte."
+                ? `Escolha o idioma para baixar — melhor opção para ${easyOptions.deviceResolutionLabel || "este dispositivo"}.`
+                : `Escolha como prefere assistir — melhor fonte para ${easyOptions.deviceResolutionLabel || "este dispositivo"}.`
             )}</div>
             <div class="stream-route-card-row stream-easy-row" data-stream-row="0">
               <button type="button" class="stream-easy-card stream-easy-card-dub focusable${dubUnavailable ? " is-unavailable" : ""}" data-card-action="play" data-action="playEasyMode" data-easy-mode="dublado" data-stream-row="0">

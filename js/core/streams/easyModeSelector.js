@@ -22,6 +22,110 @@ function streamTextParts(stream = {}) {
   return { addonName, label, title, description, filename, combined };
 }
 
+function parseDeviceInfoObject(raw) {
+  if (!raw) return null;
+  if (typeof raw === "object") return raw;
+  if (typeof raw !== "string") return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function normalizeTargetResolution(value = "") {
+  const raw = String(value || "")
+    .trim()
+    .toLowerCase();
+  if (raw === "4k" || raw === "2160p" || raw === "uhd") return "4K";
+  if (raw === "1080p" || raw === "fhd") return "1080p";
+  if (raw === "720p" || raw === "hd") return "720p";
+  return "";
+}
+
+export function detectDeviceTargetResolution(env = globalThis) {
+  if (!env || typeof env !== "object") {
+    return "1080p";
+  }
+
+  // 1. LG webOS native device info (UI runs at 1080p even on 4K/8K panels).
+  const webosInfo =
+    parseDeviceInfoObject(env.webOSSystem?.deviceInfo) ||
+    parseDeviceInfoObject(env.PalmSystem?.deviceInfo);
+  if (webosInfo) {
+    const sw = Number(webosInfo.screenWidth || 0);
+    const sh = Number(webosInfo.screenHeight || 0);
+    if (webosInfo.uhd === true || webosInfo.uhd8K === true || sw >= 3200 || sh >= 1800) {
+      return "4K";
+    }
+    if (sw >= 1600 || sh >= 900) {
+      return "1080p";
+    }
+    if (sw > 0 && sw < 1600) {
+      return "720p";
+    }
+  }
+
+  // 2. Samsung Tizen native productinfo API (panel capability is independent of 1080p OSD).
+  const productInfo = env.webapis?.productinfo;
+  if (productInfo) {
+    try {
+      if (
+        typeof productInfo.is8KPanelSupported === "function" &&
+        productInfo.is8KPanelSupported()
+      ) {
+        return "4K";
+      }
+    } catch {
+      // Ignore optional 8K probe failures on older Tizen TVs.
+    }
+    try {
+      if (typeof productInfo.isUdPanelSupported === "function") {
+        return productInfo.isUdPanelSupported() ? "4K" : "1080p";
+      }
+    } catch {
+      // Fall through to viewport/screen heuristics.
+    }
+  }
+
+  // 3. Mobile phones (iPhone/Android) stay on 1080p sweet spot to avoid unnecessary 4K bandwidth/heaviness.
+  const ua = String(env.navigator?.userAgent || "").toLowerCase();
+  const isTvUa = /\b(webos|web0s|tizen|smart-?tv|vidaa|googletv|android tv|appletv)\b/i.test(ua);
+  const rawW = Number(env.screen?.width || env.innerWidth || 0);
+  const rawH = Number(env.screen?.height || env.innerHeight || 0);
+  const minLogical = rawW > 0 && rawH > 0 ? Math.min(rawW, rawH) : 0;
+  const isPhone =
+    !isTvUa &&
+    (/\b(iphone|ipod|android.*mobile|mobile)\b/i.test(ua) ||
+      (minLogical > 0 && minLogical < 768 && Number(env.navigator?.maxTouchPoints || 0) > 0));
+  if (isPhone) {
+    return "1080p";
+  }
+
+  // 4. Desktop monitors, tablets, and generic TVs: measure physical resolution.
+  const dpr = Math.max(1, Number(env.devicePixelRatio || 1));
+  const maxPhys = Math.max(rawW, rawH) * dpr;
+  const minPhys = minLogical * dpr;
+  if (maxPhys >= 3200 || minPhys >= 1800) {
+    return "4K";
+  }
+  if (maxPhys >= 1600 || minPhys >= 900) {
+    return "1080p";
+  }
+  if (maxPhys > 0 && maxPhys < 1600) {
+    return "720p";
+  }
+  return "1080p";
+}
+
+export function formatDeviceResolutionLabel(targetResolution = "1080p") {
+  const normalized = normalizeTargetResolution(targetResolution) || "1080p";
+  if (normalized === "4K") return "Tela 4K";
+  if (normalized === "720p") return "Tela HD";
+  return "Tela Full HD";
+}
+
 export function parseStreamSizeGb(stream = {}) {
   const rawBytes = Number(
     stream?.behaviorHints?.videoSize || stream?.videoSize || stream?.sizeBytes || 0
@@ -99,9 +203,14 @@ export function classifyStreamAudioMode(stream = {}) {
   };
 }
 
-export function scoreEasyModeStream(stream = {}, mode = "dublado", { isSeries = false } = {}) {
+export function scoreEasyModeStream(
+  stream = {},
+  mode = "dublado",
+  { isSeries = false, targetResolution = "1080p" } = {}
+) {
   const { combined } = streamTextParts(stream);
   const classification = classifyStreamAudioMode(stream);
+  const desiredResolution = normalizeTargetResolution(targetResolution) || "1080p";
   let score = 0;
 
   // Strongly prefer cached/instant streams over torrents or uncached debrid items.
@@ -120,13 +229,27 @@ export function scoreEasyModeStream(stream = {}, mode = "dublado", { isSeries = 
     score += 120;
   }
 
-  // Resolution sweet spot: crisp 1080p slightly ahead of heavy 4K for universal TV/mobile smoothness.
+  // Match the stream resolution to the device screen capability (e.g. 4K TV -> 4K first).
   const resolution = detectStreamResolution(stream);
-  if (resolution === "1080p") score += 130;
-  else if (resolution === "4K") score += 115;
-  else if (resolution === "720p") score += 85;
-  else if (resolution === "480p") score += 30;
-  else score += 60;
+  if (desiredResolution === "4K") {
+    if (resolution === "4K") score += 195;
+    else if (resolution === "1080p") score += 125;
+    else if (resolution === "720p") score += 75;
+    else if (resolution === "480p") score += 25;
+    else score += 55;
+  } else if (desiredResolution === "720p") {
+    if (resolution === "720p") score += 165;
+    else if (resolution === "1080p") score += 120;
+    else if (resolution === "4K") score += 70;
+    else if (resolution === "480p") score += 40;
+    else score += 55;
+  } else {
+    if (resolution === "1080p") score += 170;
+    else if (resolution === "4K") score += 110;
+    else if (resolution === "720p") score += 85;
+    else if (resolution === "480p") score += 30;
+    else score += 60;
+  }
 
   // Prefer compatible codecs and penalize REMUX/TrueHD/DV/CAM rips.
   if (FRIENDLY_CODEC_RE.test(combined)) score += 35;
@@ -136,16 +259,23 @@ export function scoreEasyModeStream(stream = {}, mode = "dublado", { isSeries = 
     score -= 500;
   }
 
-  // File size sweet spot: avoid huge buffering files and tiny low-bitrate encodes.
+  // File size sweet spot adapts to 4K vs 1080p so 4K WEB-DL releases aren't penalized on 4K TVs.
   const sizeGb = parseStreamSizeGb(stream);
   if (sizeGb != null) {
+    const is4kStream = resolution === "4K";
     if (isSeries) {
-      if (sizeGb >= 0.25 && sizeGb <= 3.5) score += 30;
-      else if (sizeGb > 8) score -= 50;
+      const minGb = is4kStream ? 0.6 : 0.25;
+      const maxSweetGb = is4kStream ? 9 : 3.5;
+      const hugeGb = is4kStream ? 18 : 8;
+      if (sizeGb >= minGb && sizeGb <= maxSweetGb) score += 30;
+      else if (sizeGb > hugeGb) score -= 50;
       else if (sizeGb < 0.1) score -= 25;
     } else {
-      if (sizeGb >= 1.2 && sizeGb <= 12) score += 30;
-      else if (sizeGb > 25) score -= 55;
+      const minGb = is4kStream ? 3.5 : 1.2;
+      const maxSweetGb = is4kStream ? 30 : 12;
+      const hugeGb = is4kStream ? 50 : 25;
+      if (sizeGb >= minGb && sizeGb <= maxSweetGb) score += 30;
+      else if (sizeGb > hugeGb) score -= 55;
       else if (sizeGb < 0.4) score -= 25;
     }
   }
@@ -174,15 +304,20 @@ export function formatEasyModeSummary(stream = null, mode = "dublado") {
     parts.push(`${sizeGb.toFixed(1).replace(".", ",")} GB`);
   }
   if (mode === "legendado") {
-    parts.push("Legenda PT-BR");
+    parts.push("Áudio original · Legenda PT-BR");
   } else {
-    parts.push("Áudio em Português");
+    parts.push("Áudio PT-BR · Sem legenda");
   }
   return parts.join(" · ");
 }
 
-export function pickEasyModeOptions(streams = [], { isSeries = false } = {}) {
+export function pickEasyModeOptions(
+  streams = [],
+  { isSeries = false, targetResolution = detectDeviceTargetResolution() } = {}
+) {
   const list = Array.isArray(streams) ? streams.filter(Boolean) : [];
+  const resolvedTargetResolution =
+    normalizeTargetResolution(targetResolution) || detectDeviceTargetResolution();
   const dubladoCandidates = [];
   const legendadoCandidates = [];
 
@@ -191,13 +326,19 @@ export function pickEasyModeOptions(streams = [], { isSeries = false } = {}) {
     if (info.isDublado) {
       dubladoCandidates.push({
         stream,
-        score: scoreEasyModeStream(stream, "dublado", { isSeries })
+        score: scoreEasyModeStream(stream, "dublado", {
+          isSeries,
+          targetResolution: resolvedTargetResolution
+        })
       });
     }
     if (info.isLegendado) {
       legendadoCandidates.push({
         stream,
-        score: scoreEasyModeStream(stream, "legendado", { isSeries })
+        score: scoreEasyModeStream(stream, "legendado", {
+          isSeries,
+          targetResolution: resolvedTargetResolution
+        })
       });
     }
   }
@@ -211,6 +352,8 @@ export function pickEasyModeOptions(streams = [], { isSeries = false } = {}) {
   const bestLeg = legRanked[0] || null;
 
   return {
+    targetResolution: resolvedTargetResolution,
+    deviceResolutionLabel: formatDeviceResolutionLabel(resolvedTargetResolution),
     dublado: {
       best: bestDub,
       ranked: dubRanked,

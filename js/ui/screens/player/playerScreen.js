@@ -81,8 +81,12 @@ import {
   selectSubtitleManualSyncCues
 } from "../../../core/player/subtitleManualSync.js";
 import {
+  NON_PORTUGUESE_AUDIO_TARGET,
   buildStreamPolicyDescriptor,
-  resolvePtBrSubtitlePolicy
+  isPortugueseAudioTrack,
+  resolvePreferredAudioTargetsForIntent,
+  resolvePtBrSubtitlePolicy,
+  resolveStreamAudioIntent
 } from "../../../core/player/ptBrSubtitlePolicy.js";
 import {
   pickBestSubtitleUrlForVlc,
@@ -17249,6 +17253,23 @@ export const PlayerScreen = {
     return "off";
   },
 
+  getStreamAudioIntent() {
+    const currentStream = this.getCurrentStreamCandidate?.() || null;
+    const fallbackDescriptor = [
+      this.params?.streamTitle,
+      this.params?.streamSubtitle,
+      this.params?.filename,
+      this.params?.playerTitle
+    ]
+      .filter(Boolean)
+      .join(" ");
+    const streamDescriptor = buildStreamPolicyDescriptor(currentStream, fallbackDescriptor);
+    return resolveStreamAudioIntent({
+      explicitIntent: this.params?.easyModeIntent || null,
+      streamDescriptor
+    });
+  },
+
   getStartupPreferredAudioLanguageTargets() {
     const settings = PlayerSettingsStore.get();
     const primary = String(settings.preferredAudioLanguage || "system")
@@ -17258,6 +17279,23 @@ export const PlayerScreen = {
       .trim()
       .toLowerCase();
     const originalLanguage = normalizeTrackLanguageCode(this.contentLanguage);
+    const currentStream = this.getCurrentStreamCandidate?.() || null;
+    const fallbackDescriptor = [
+      this.params?.streamTitle,
+      this.params?.streamSubtitle,
+      this.params?.filename,
+      this.params?.playerTitle
+    ]
+      .filter(Boolean)
+      .join(" ");
+    const intentTargets = resolvePreferredAudioTargetsForIntent({
+      explicitIntent: this.params?.easyModeIntent || null,
+      streamDescriptor: buildStreamPolicyDescriptor(currentStream, fallbackDescriptor),
+      originalLanguage
+    });
+    if (Array.isArray(intentTargets) && intentTargets.length) {
+      return intentTargets;
+    }
     const systemLanguage = this.getStartupSystemAudioLanguageTarget();
     const resolve = (configured, { primaryPreference = false } = {}) => {
       if (!configured || ["default", "off", "none", "forced"].includes(configured)) {
@@ -17278,12 +17316,15 @@ export const PlayerScreen = {
   },
 
   async loadPlaybackOriginalLanguage(mountToken, settings = PlayerSettingsStore.get()) {
+    const wantsOriginalForLegendado =
+      this.params?.easyModeIntent === "legendado" || this.getStreamAudioIntent?.() === "legendado";
     if (
       this.contentLanguage ||
       this.originalAudioLookupPending ||
-      ![settings.preferredAudioLanguage, settings.secondaryPreferredAudioLanguage].includes(
-        "original"
-      )
+      (!wantsOriginalForLegendado &&
+        ![settings.preferredAudioLanguage, settings.secondaryPreferredAudioLanguage].includes(
+          "original"
+        ))
     )
       return;
     const { tmdbId, imdbId, itemType } = this.buildPlaybackIdentityContext();
@@ -17334,6 +17375,9 @@ export const PlayerScreen = {
   matchesStartupAudioTarget(option, target) {
     if (!option || !target) {
       return false;
+    }
+    if (target === NON_PORTUGUESE_AUDIO_TARGET) {
+      return isPortugueseAudioTrack(option) === false;
     }
     if (target === "original") return audioTrackRoles(option.entry?.track).original;
     if (option.languageKey === target) {
@@ -17562,7 +17606,6 @@ export const PlayerScreen = {
   getPtBrSubtitlePolicyDecision() {
     const currentStream = this.getCurrentStreamCandidate?.() || null;
     const fallbackDescriptor = [
-      this.params?.easyModeIntent,
       this.params?.streamTitle,
       this.params?.streamSubtitle,
       this.params?.filename,
@@ -17574,6 +17617,7 @@ export const PlayerScreen = {
     const audioOptions = this.collectAudioOptionItems?.() || [];
     const selectedAudioOption = audioOptions.find((entry) => entry.selected) || null;
     return resolvePtBrSubtitlePolicy({
+      explicitIntent: this.params?.easyModeIntent || null,
       streamDescriptor,
       selectedAudioTrack: selectedAudioOption,
       audioTracks: audioOptions
