@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   classifyStreamAudioMode,
+  detectDeviceResolutionInfo,
   detectDeviceTargetResolution,
   formatEasyModeSummary,
   isPortugueseSubtitleOption,
@@ -115,11 +116,23 @@ test("picks 4K WEB-DL on a 4K TV and falls back to 1080p on Full HD devices", ()
     }
   ];
 
+  const webos4kInfo = detectDeviceResolutionInfo({
+    webOSSystem: {
+      deviceInfo: JSON.stringify({ uhd: true, screenWidth: 3840, screenHeight: 2160 })
+    },
+    screen: { width: 1920, height: 1080 },
+    devicePixelRatio: 1
+  });
+  assert.equal(webos4kInfo.targetResolution, "4K");
+  assert.match(webos4kInfo.badgeText, /4K UHD.*3840×2160.*LG webOS/);
+
   const on4kTv = pickEasyModeOptions(streams, { isSeries: false, targetResolution: "4K" });
   assert.equal(on4kTv.targetResolution, "4K");
   assert.equal(on4kTv.dublado.best?.id, "cached-4k-webdl");
+  assert.equal(on4kTv.dublado.resolution, "4K");
   // When no 4K legendado exists, falls back cleanly to 1080p legendado.
   assert.equal(on4kTv.legendado.best?.id, "leg-cached-1080");
+  assert.equal(on4kTv.legendado.resolution, "1080p");
   assert.match(formatEasyModeSummary(on4kTv.dublado.best, "dublado"), /Ultra HD \(4K\)/);
   assert.match(formatEasyModeSummary(on4kTv.dublado.best, "dublado"), /Áudio PT-BR · Sem legenda/);
   assert.match(

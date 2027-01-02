@@ -44,9 +44,15 @@ export function normalizeTargetResolution(value = "") {
   return "";
 }
 
-export function detectDeviceTargetResolution(env = globalThis) {
+export function detectDeviceResolutionInfo(env = globalThis) {
   if (!env || typeof env !== "object") {
-    return "1080p";
+    return {
+      targetResolution: "1080p",
+      label: "Full HD (1080p)",
+      dimensions: "",
+      source: "Padrão",
+      badgeText: "Tela: Full HD (1080p)"
+    };
   }
 
   // 1. LG webOS native device info (UI runs at 1080p even on 4K/8K panels).
@@ -56,14 +62,35 @@ export function detectDeviceTargetResolution(env = globalThis) {
   if (webosInfo) {
     const sw = Number(webosInfo.screenWidth || 0);
     const sh = Number(webosInfo.screenHeight || 0);
+    const dims = sw > 0 && sh > 0 ? `${Math.round(sw)}×${Math.round(sh)}` : "";
     if (webosInfo.uhd === true || webosInfo.uhd8K === true || sw >= 3200 || sh >= 1800) {
-      return "4K";
+      const resolvedDims = dims || (webosInfo.uhd8K ? "7680×4320" : "3840×2160");
+      return {
+        targetResolution: "4K",
+        label: "4K UHD",
+        dimensions: resolvedDims,
+        source: "LG webOS",
+        badgeText: `Tela: 4K UHD (${resolvedDims} · LG webOS)`
+      };
     }
     if (sw >= 1600 || sh >= 900) {
-      return "1080p";
+      const resolvedDims = dims || "1920×1080";
+      return {
+        targetResolution: "1080p",
+        label: "Full HD (1080p)",
+        dimensions: resolvedDims,
+        source: "LG webOS",
+        badgeText: `Tela: Full HD (${resolvedDims} · LG webOS)`
+      };
     }
     if (sw > 0 && sw < 1600) {
-      return "720p";
+      return {
+        targetResolution: "720p",
+        label: "HD (720p)",
+        dimensions: dims,
+        source: "LG webOS",
+        badgeText: `Tela: HD 720p (${dims} · LG webOS)`
+      };
     }
   }
 
@@ -75,14 +102,35 @@ export function detectDeviceTargetResolution(env = globalThis) {
         typeof productInfo.is8KPanelSupported === "function" &&
         productInfo.is8KPanelSupported()
       ) {
-        return "4K";
+        return {
+          targetResolution: "4K",
+          label: "4K UHD",
+          dimensions: "7680×4320",
+          source: "Samsung Tizen",
+          badgeText: "Tela: 8K/4K UHD (Samsung Tizen)"
+        };
       }
     } catch {
       // Ignore optional 8K probe failures on older Tizen TVs.
     }
     try {
       if (typeof productInfo.isUdPanelSupported === "function") {
-        return productInfo.isUdPanelSupported() ? "4K" : "1080p";
+        const is4k = Boolean(productInfo.isUdPanelSupported());
+        return is4k
+          ? {
+              targetResolution: "4K",
+              label: "4K UHD",
+              dimensions: "3840×2160",
+              source: "Samsung Tizen",
+              badgeText: "Tela: 4K UHD (3840×2160 · Samsung Tizen)"
+            }
+          : {
+              targetResolution: "1080p",
+              label: "Full HD (1080p)",
+              dimensions: "1920×1080",
+              source: "Samsung Tizen",
+              badgeText: "Tela: Full HD (1920×1080 · Samsung Tizen)"
+            };
       }
     } catch {
       // Fall through to viewport/screen heuristics.
@@ -100,23 +148,60 @@ export function detectDeviceTargetResolution(env = globalThis) {
     (/\b(iphone|ipod|android.*mobile|mobile)\b/i.test(ua) ||
       (minLogical > 0 && minLogical < 768 && Number(env.navigator?.maxTouchPoints || 0) > 0));
   if (isPhone) {
-    return "1080p";
+    return {
+      targetResolution: "1080p",
+      label: "Full HD (1080p)",
+      dimensions: rawW > 0 && rawH > 0 ? `${Math.round(rawW)}×${Math.round(rawH)}` : "",
+      source: "Celular",
+      badgeText: "Tela: Full HD 1080p (Celular)"
+    };
   }
 
   // 4. Desktop monitors, tablets, and generic TVs: measure physical resolution.
   const dpr = Math.max(1, Number(env.devicePixelRatio || 1));
-  const maxPhys = Math.max(rawW, rawH) * dpr;
-  const minPhys = minLogical * dpr;
+  const physW = Math.round(rawW * dpr);
+  const physH = Math.round(rawH * dpr);
+  const dims = physW > 0 && physH > 0 ? `${physW}×${physH}` : "";
+  const maxPhys = Math.max(physW, physH);
+  const minPhys = Math.min(physW, physH);
   if (maxPhys >= 3200 || minPhys >= 1800) {
-    return "4K";
+    return {
+      targetResolution: "4K",
+      label: "4K UHD",
+      dimensions: dims,
+      source: "Tela",
+      badgeText: dims ? `Tela: 4K UHD (${dims})` : "Tela: 4K UHD"
+    };
   }
   if (maxPhys >= 1600 || minPhys >= 900) {
-    return "1080p";
+    return {
+      targetResolution: "1080p",
+      label: "Full HD (1080p)",
+      dimensions: dims,
+      source: "Tela",
+      badgeText: dims ? `Tela: Full HD (${dims})` : "Tela: Full HD (1080p)"
+    };
   }
   if (maxPhys > 0 && maxPhys < 1600) {
-    return "720p";
+    return {
+      targetResolution: "720p",
+      label: "HD (720p)",
+      dimensions: dims,
+      source: "Tela",
+      badgeText: dims ? `Tela: HD 720p (${dims})` : "Tela: HD (720p)"
+    };
   }
-  return "1080p";
+  return {
+    targetResolution: "1080p",
+    label: "Full HD (1080p)",
+    dimensions: "",
+    source: "Padrão",
+    badgeText: "Tela: Full HD (1080p)"
+  };
+}
+
+export function detectDeviceTargetResolution(env = globalThis) {
+  return detectDeviceResolutionInfo(env).targetResolution;
 }
 
 export function formatDeviceResolutionLabel(targetResolution = "1080p") {
@@ -313,11 +398,15 @@ export function formatEasyModeSummary(stream = null, mode = "dublado") {
 
 export function pickEasyModeOptions(
   streams = [],
-  { isSeries = false, targetResolution = detectDeviceTargetResolution() } = {}
+  { isSeries = false, targetResolution = "" } = {}
 ) {
   const list = Array.isArray(streams) ? streams.filter(Boolean) : [];
-  const resolvedTargetResolution =
-    normalizeTargetResolution(targetResolution) || detectDeviceTargetResolution();
+  const detectedInfo = detectDeviceResolutionInfo();
+  const explicitTarget = normalizeTargetResolution(targetResolution);
+  const resolvedTargetResolution = explicitTarget || detectedInfo.targetResolution;
+  const deviceResolutionBadge = explicitTarget
+    ? `Tela: ${formatDeviceResolutionLabel(explicitTarget).replace(/^Tela\s+/i, "")}`
+    : detectedInfo.badgeText;
   const dubladoCandidates = [];
   const legendadoCandidates = [];
 
@@ -354,16 +443,20 @@ export function pickEasyModeOptions(
   return {
     targetResolution: resolvedTargetResolution,
     deviceResolutionLabel: formatDeviceResolutionLabel(resolvedTargetResolution),
+    deviceResolutionBadge,
+    deviceResolutionInfo: detectedInfo,
     dublado: {
       best: bestDub,
       ranked: dubRanked,
       count: dubRanked.length,
+      resolution: bestDub ? detectStreamResolution(bestDub) : "",
       summary: formatEasyModeSummary(bestDub, "dublado")
     },
     legendado: {
       best: bestLeg,
       ranked: legRanked,
       count: legRanked.length,
+      resolution: bestLeg ? detectStreamResolution(bestLeg) : "",
       summary: formatEasyModeSummary(bestLeg, "legendado")
     },
     totalCount: list.length

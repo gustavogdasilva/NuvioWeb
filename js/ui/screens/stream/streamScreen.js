@@ -3040,18 +3040,25 @@ export const StreamScreen = {
         const sourcesNote = `${easyOptions.totalCount} ${easyOptions.totalCount === 1 ? "fonte" : "fontes"}${
           hasPendingForFilter ? " · buscando..." : ""
         }`;
+        const dubResBadge = dub.resolution
+          ? `<span class="stream-easy-res-badge${dub.resolution === "4K" ? " is-4k" : ""}">${escapeHtml(dub.resolution)}</span>`
+          : "";
+        const legResBadge = leg.resolution
+          ? `<span class="stream-easy-res-badge${leg.resolution === "4K" ? " is-4k" : ""}">${escapeHtml(leg.resolution)}</span>`
+          : "";
         body = `
           <div class="stream-easy-container">
-            <div class="stream-easy-intro">${escapeHtml(
-              isDownloadMode
-                ? `Escolha o idioma para baixar — melhor opção para ${easyOptions.deviceResolutionLabel || "este dispositivo"}.`
-                : `Escolha como prefere assistir — melhor fonte para ${easyOptions.deviceResolutionLabel || "este dispositivo"}.`
-            )}</div>
+            <div class="stream-easy-top-bar">
+              <span class="stream-easy-screen-pill">${escapeHtml(easyOptions.deviceResolutionBadge || easyOptions.deviceResolutionLabel || "Tela Full HD")}</span>
+              <span class="stream-easy-intro">${escapeHtml(
+                isDownloadMode ? "Escolha o idioma para baixar" : "Escolha como prefere assistir"
+              )}</span>
+            </div>
             <div class="stream-route-card-row stream-easy-row" data-stream-row="0">
               <button type="button" class="stream-easy-card stream-easy-card-dub focusable${dubUnavailable ? " is-unavailable" : ""}" data-card-action="play" data-action="playEasyMode" data-easy-mode="dublado" data-stream-row="0">
                 <span class="stream-easy-card-icon" aria-hidden="true">BR</span>
                 <span class="stream-easy-card-copy">
-                  <span class="stream-easy-card-title">${verb} Dublado</span>
+                  <span class="stream-easy-card-title-row"><span class="stream-easy-card-title">${verb} Dublado</span>${dubResBadge}</span>
                   <span class="stream-easy-card-summary">${escapeHtml(dubSub)}</span>
                 </span>
                 <span class="stream-easy-card-cta">${dub.best ? ctaLabel : hasPendingForFilter ? "Aguardando" : "Indisponível"}</span>
@@ -3061,7 +3068,7 @@ export const StreamScreen = {
               <button type="button" class="stream-easy-card stream-easy-card-leg focusable${legUnavailable ? " is-unavailable" : ""}" data-card-action="play" data-action="playEasyMode" data-easy-mode="legendado" data-stream-row="1">
                 <span class="stream-easy-card-icon" aria-hidden="true">CC</span>
                 <span class="stream-easy-card-copy">
-                  <span class="stream-easy-card-title">${verb} Legendado</span>
+                  <span class="stream-easy-card-title-row"><span class="stream-easy-card-title">${verb} Legendado</span>${legResBadge}</span>
                   <span class="stream-easy-card-summary">${escapeHtml(legSub)}</span>
                 </span>
                 <span class="stream-easy-card-cta">${leg.best ? ctaLabel : hasPendingForFilter ? "Aguardando" : "Indisponível"}</span>
