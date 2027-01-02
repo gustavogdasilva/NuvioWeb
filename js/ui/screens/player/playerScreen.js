@@ -88,6 +88,7 @@ import {
   resolvePtBrSubtitlePolicy,
   resolveStreamAudioIntent
 } from "../../../core/player/ptBrSubtitlePolicy.js";
+import { pickNextUntriedSubtitleOption } from "../../../core/streams/easyModeSelector.js";
 import {
   pickBestSubtitleUrlForVlc,
   resolveDirectStreamUrlForVlc,
@@ -18584,6 +18585,26 @@ export const PlayerScreen = {
     this.subtitleAutoSyncStatus = status;
     this.invalidateTrackDialogCaches();
     if (this.subtitleDialogVisible) this.renderSubtitleDialog();
+    if (this.easyModeAutoSyncTargetUrl) {
+      if (status === "synced" || status === "switched") {
+        this.easyModeAutoSyncTargetUrl = "";
+        this.showAspectToast?.("Legenda sincronizada automaticamente!", { durationMs: 2400 });
+        return;
+      }
+      if (status === "already-synced") {
+        this.easyModeAutoSyncTargetUrl = "";
+        this.showAspectToast?.("Legenda já está sincronizada!", { durationMs: 2000 });
+        return;
+      }
+      if (["unavailable", "unmatched", "failed"].includes(status)) {
+        this.easyModeAutoSyncTargetUrl = "";
+        this.showAspectToast?.(
+          "Legenda trocada. Toque em Corrigir Legenda de novo para testar outra.",
+          { durationMs: 3000 }
+        );
+        return;
+      }
+    }
     const label = this.getAddonSubtitleAutoSyncLabel();
     if (!label) return;
     const message = ["unavailable", "unmatched", "failed"].includes(status)
@@ -18608,8 +18629,12 @@ export const PlayerScreen = {
     targetCues,
     { selectionToken, track = null, auto = false } = {}
   ) {
+    const forcedByEasyMode = Boolean(
+      this.easyModeAutoSyncTargetUrl &&
+      this.easyModeAutoSyncTargetUrl === String(subtitle?.url || "").trim()
+    );
     if (
-      !PlayerSettingsStore.get().subtitleStyle?.autoSyncEnabled ||
+      (!PlayerSettingsStore.get().subtitleStyle?.autoSyncEnabled && !forcedByEasyMode) ||
       targetCues.length < SUBTITLE_AUTO_SYNC_MIN_CUES ||
       Number(this.subtitleDelayMs || 0) !== 0 ||
       this.subtitleAutoSyncJob
@@ -22436,6 +22461,53 @@ ${!Environment.isBrowser() ? `<button type="button" class="player-episode-stream
     this.performControlAction(current.action || "");
   },
 
+  triggerEasyModeSubtitleAutoFix() {
+    const sessionKey = String(
+      this.activePlaybackUrl || this.params?.videoId || this.params?.itemId || ""
+    );
+    if (this.easyModeSubtitleSessionKey !== sessionKey) {
+      this.easyModeSubtitleSessionKey = sessionKey;
+      this.easyModeTriedSubtitleKeys = new Set();
+    }
+    const options = this.collectSubtitleOptionItems?.() || [];
+    const pick = pickNextUntriedSubtitleOption(options, this.easyModeTriedSubtitleKeys);
+    if (!pick.option) {
+      this.showAspectToast?.("Nenhuma legenda disponível para trocar.", { durationMs: 2200 });
+      return false;
+    }
+    this.easyModeTriedSubtitleKeys = pick.triedKeys;
+
+    if (Number(this.subtitleDelayMs || 0) !== 0) {
+      this.subtitleDelayMs = 0;
+    }
+    this.cancelAddonSubtitleAutoSync?.({ resetAlignment: true });
+
+    const nextUrl = String(pick.option.entry?.track?.url || "").trim();
+    this.easyModeAutoSyncTargetUrl = nextUrl || "";
+
+    this.selectSubtitleOption?.(pick.option, { focusOptions: false });
+    if (this.subtitleDialogVisible) {
+      this.closeSubtitleDialog();
+    }
+    this.setControlsVisible?.(false, { focus: false });
+
+    const sourceLabel = String(
+      pick.option.meta ||
+        pick.option.secondary ||
+        pick.option.title ||
+        pick.option.languageLabel ||
+        ""
+    ).trim();
+    const wrapPrefix = pick.wrapped ? "Todas testadas, reiniciando · " : "";
+    const suffix = nextUrl ? " · Sincronizando..." : " aplicada";
+    const labelPart = sourceLabel ? ` (${sourceLabel})` : "";
+    this.showAspectToast?.(
+      `${wrapPrefix}Legenda ${pick.index}/${pick.total}${labelPart}${suffix}`,
+      { durationMs: 2800 }
+    );
+    return true;
+  },
+
   performControlAction(action) {
     if (this.handleProposalAction?.(action)) return;
     if (action === "playPause") {
@@ -22459,11 +22531,15 @@ ${!Environment.isBrowser() ? `<button type="button" class="player-episode-stream
       return;
     }
 
-    if (action === "subtitleDialog" || action === "easySubtitleFix") {
-      if (action === "subtitleDialog" && this.subtitleDialogVisible) {
+    if (action === "easySubtitleFix") {
+      this.triggerEasyModeSubtitleAutoFix();
+      return;
+    }
+
+    if (action === "subtitleDialog") {
+      if (this.subtitleDialogVisible) {
         this.closeSubtitleDialog();
       } else {
-        this.easySubtitleStatus = "";
         this.openSubtitleDialog();
       }
       return;

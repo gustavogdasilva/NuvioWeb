@@ -384,3 +384,74 @@ export function isPortugueseSubtitleOption(option = {}) {
   }
   return /\b(portugu[eê]s|portuguese|pt[\s._-]?br|ptbr|brazilian|brasil|pob)\b|🇧🇷/i.test(label);
 }
+
+export function getSubtitleOptionIdentity(option = {}) {
+  if (!option || typeof option !== "object") return "";
+  const url = String(option.entry?.track?.url || option.url || "").trim();
+  if (url) return `url:${url}`;
+  const id = String(option.id || option.entry?.id || "").trim();
+  if (id) return `id:${id}`;
+  return [option.sourceType, option.languageKey, option.title, option.label, option.meta]
+    .filter(Boolean)
+    .join("|");
+}
+
+export function pickNextUntriedSubtitleOption(options = [], triedKeys = new Set()) {
+  const tried =
+    triedKeys instanceof Set
+      ? new Set(triedKeys)
+      : new Set(Array.isArray(triedKeys) ? triedKeys : []);
+  const eligible = (Array.isArray(options) ? options : []).filter(
+    (entry) => entry && entry.sourceType !== "off" && !entry.entry?.disabled
+  );
+  if (!eligible.length) {
+    return { option: null, key: "", index: 0, total: 0, wrapped: false, triedKeys: tried };
+  }
+
+  const ptOptions = eligible.filter((entry) => isPortugueseSubtitleOption(entry));
+  const basePool = ptOptions.length ? ptOptions : eligible;
+  // Prefer addon subtitles first because AutoSync can align and retime them automatically.
+  const pool = [
+    ...basePool.filter((entry) => entry.sourceType === "addon"),
+    ...basePool.filter((entry) => entry.sourceType !== "addon")
+  ];
+
+  const active = pool.find((entry) => entry.selected) || null;
+  const activeKey = active ? getSubtitleOptionIdentity(active) : "";
+  if (activeKey) {
+    tried.add(activeKey);
+  }
+
+  let nextOption = pool.find((entry) => {
+    const key = getSubtitleOptionIdentity(entry);
+    return key && !tried.has(key);
+  });
+  let wrapped = false;
+
+  if (!nextOption) {
+    wrapped = true;
+    tried.clear();
+    if (activeKey && pool.length > 1) {
+      tried.add(activeKey);
+    }
+    nextOption =
+      pool.find((entry) => {
+        const key = getSubtitleOptionIdentity(entry);
+        return key && !tried.has(key);
+      }) || pool[0];
+  }
+
+  const chosenKey = getSubtitleOptionIdentity(nextOption);
+  if (chosenKey) {
+    tried.add(chosenKey);
+  }
+
+  return {
+    option: nextOption,
+    key: chosenKey,
+    index: pool.indexOf(nextOption) + 1,
+    total: pool.length,
+    wrapped,
+    triedKeys: tried
+  };
+}

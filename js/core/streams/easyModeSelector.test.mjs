@@ -5,7 +5,8 @@ import {
   detectDeviceTargetResolution,
   formatEasyModeSummary,
   isPortugueseSubtitleOption,
-  pickEasyModeOptions
+  pickEasyModeOptions,
+  pickNextUntriedSubtitleOption
 } from "./easyModeSelector.js";
 
 test("classifies dedicated Dublado and Legendado AIOStreams addons accurately", () => {
@@ -149,4 +150,46 @@ test("detects Portuguese subtitle options across language codes and labels", () 
     false
   );
   assert.equal(isPortugueseSubtitleOption({ sourceType: "off", languageKey: "pt-br" }), false);
+});
+
+test("pickNextUntriedSubtitleOption cycles untried PT-BR addon subtitles first without repeating until exhausted", () => {
+  const mk = (id, url, sourceType, lang, selected = false) => ({
+    id,
+    sourceType,
+    languageKey: lang,
+    selected,
+    entry: { track: { url } }
+  });
+  let options = [
+    mk("off", "", "off", "off", false),
+    mk("en-1", "https://sub.test/en.srt", "addon", "en", false),
+    mk("pt-int", "", "internal", "pt-br", false),
+    mk("pt-1", "https://sub.test/pt1.srt", "addon", "pt-br", true),
+    mk("pt-2", "https://sub.test/pt2.srt", "addon", "pt-br", false),
+    mk("pt-3", "https://sub.test/pt3.srt", "addon", "pt-br", false)
+  ];
+
+  // 1st click: current pt-1 is marked tried, switches straight to untried pt-2.
+  const step1 = pickNextUntriedSubtitleOption(options, new Set());
+  assert.equal(step1.option?.id, "pt-2");
+  assert.equal(step1.wrapped, false);
+  assert.equal(step1.total, 4);
+
+  // 2nd click: pt-2 is now active, picks untried pt-3.
+  options = options.map((o) => ({ ...o, selected: o.id === "pt-2" }));
+  const step2 = pickNextUntriedSubtitleOption(options, step1.triedKeys);
+  assert.equal(step2.option?.id, "pt-3");
+  assert.equal(step2.wrapped, false);
+
+  // 3rd click: picks remaining internal PT-BR subtitle.
+  options = options.map((o) => ({ ...o, selected: o.id === "pt-3" }));
+  const step3 = pickNextUntriedSubtitleOption(options, step2.triedKeys);
+  assert.equal(step3.option?.id, "pt-int");
+  assert.equal(step3.wrapped, false);
+
+  // 4th click: all 4 tested -> wraps back to pt-1 (not repeating pt-int).
+  options = options.map((o) => ({ ...o, selected: o.id === "pt-int" }));
+  const step4 = pickNextUntriedSubtitleOption(options, step3.triedKeys);
+  assert.equal(step4.option?.id, "pt-1");
+  assert.equal(step4.wrapped, true);
 });
